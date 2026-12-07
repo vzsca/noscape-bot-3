@@ -9,7 +9,7 @@ from storage_paths import data_path
 from safe_json import JsonStoreError, atomic_write, load_object
 
 logger = logging.getLogger("noscape-bot-3")
-CONFIG_FILE = data_path("announcements.json")
+CONFIG_FILE = data_path("annonce_config.json")
 _LOCK = threading.RLock()
 
 
