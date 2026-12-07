@@ -3,7 +3,6 @@
 import discord
 from discord.ext import commands
 
-import api_access
 import api_credentials
 import integration_config
 
@@ -64,9 +63,6 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
         platform = platform.lower().strip()
         if platform not in {"twitch", "yt", "youtube"}:
             return await ctx.send("❌ Usage: `n!set_api twitch` or `n!set_api yt`.")
-        if api_access.is_allowed(ctx.guild.id):
-            return await ctx.send("ℹ️ This server uses the main API. No local API configuration is required.")
-
         modal = TwitchAPIView(ctx.guild.id) if platform == "twitch" else YouTubeAPIView(ctx.guild.id)
         await ctx.send(f"🔐 **{platform} configuration:** click the button and enter your API credentials in the form.", view=OpenAPIView(ctx.author.id, modal))
 
@@ -75,10 +71,9 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
     @commands.has_guild_permissions(administrator=True)
     async def api_status(self, ctx):
         guild_id = ctx.guild.id
-        mode = "main" if api_access.is_allowed(guild_id) else "server"
         twitch = bool(integration_config.get_twitch_credentials(guild_id))
         youtube = bool(integration_config.get_youtube_api_key(guild_id))
-        await ctx.send(f"🔑 API **{mode}** — Twitch: {'🟢 configured' if twitch else '🔴 missing'} | YouTube: {'🟢 configured' if youtube else '🔴 missing'}")
+        await ctx.send(f"🔑 API status — Twitch: {'🟢 configured' if twitch else '🔴 missing'} | YouTube: {'🟢 configured' if youtube else '🔴 missing'}")
 
     @commands.hybrid_command(name="clear_api", description="Remove the Twitch or YouTube API configuration for this server.")
     @commands.guild_only()
@@ -89,8 +84,6 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
             platform = "youtube"
         if platform not in {"twitch", "youtube"}:
             return await ctx.send("❌ Usage: `n!clear_api twitch` or `n!clear_api yt`.")
-        if api_access.is_allowed(ctx.guild.id):
-            return await ctx.send("ℹ️ This server uses the main API.")
         removed = api_credentials.remove(ctx.guild.id, platform)
         await ctx.send("🗑️ API configuration removed." if removed else "ℹ️ No API configuration found.")
 
