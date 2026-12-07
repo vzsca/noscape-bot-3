@@ -13,6 +13,6 @@ venv
 *.log
 *.log.*
 /data
-announcements.json
+annonce_config.json
 api_credentials.json
 tests
