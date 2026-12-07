@@ -1,0 +1,146 @@
+"""Guild-isolated announcement management."""
+
+import logging
+from urllib.parse import urlparse
+
+import discord
+from discord.ext import commands
+
+import announcement_store as store
+import integration_config
+
+logger = logging.getLogger("noscape-bot-3")
+
+
+class AnnonceCog(commands.Cog, name="Announcements"):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    @staticmethod
+    def _detect_platform(url: str) -> str | None:
+        try:
+            parsed = urlparse(url.strip())
+            if parsed.scheme not in {"http", "https"}:
+                return None
+            host = parsed.netloc.lower().split(":")[0]
+            if host in {"twitch.tv", "www.twitch.tv"}:
+                return "twitch"
+            if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+                return "youtube"
+        except ValueError:
+            pass
+        return None
+
+    @commands.command(name="create_annonce")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def create_annonce(self, ctx):
+        def check(message: discord.Message) -> bool:
+            return message.author.id == ctx.author.id and message.channel.id == ctx.channel.id
+
+        await ctx.send("📢 Send the Twitch or YouTube channel URL. You have **1 minute**.")
+        try:
+            response = await self.bot.wait_for("message", timeout=60, check=check)
+        except TimeoutError:
+            return await ctx.send("⏰ Time expired.")
+        source_url = response.content.strip()
+        platform = self._detect_platform(source_url)
+        if not platform:
+            return await ctx.send("❌ Unsupported Twitch/YouTube URL.")
+        if not integration_config.is_configured(ctx.guild.id, platform):
+            return await ctx.send(
+                f"❌ No valid **{platform}** API is configured for this server. "
+                f"Use `n!set_api {'yt' if platform == 'youtube' else 'twitch'}` before creating the announcement."
+            )
+
+        placeholders = "`{streamer}` `{title}` `{game}` `{url}`" if platform == "twitch" else "`{channel}` `{title}` `{url}`"
+        await ctx.send(f"💬 Send the announcement message. Available placeholders: {placeholders}\nYou have **1 minute**.")
+        try:
+            response = await self.bot.wait_for("message", timeout=60, check=check)
+        except TimeoutError:
+            return await ctx.send("⏰ Time expired.")
+        message = response.content.strip()
+        if not message:
+            return await ctx.send("❌ The announcement message cannot be empty.")
+
+        await ctx.send("📢 Mention the Discord target channel (for example `#announcements`). You have **1 minute**.")
+
+        def channel_check(m: discord.Message) -> bool:
+            return check(m) and bool(m.channel_mentions) and m.channel_mentions[0].guild.id == ctx.guild.id
+
+        try:
+            response = await self.bot.wait_for("message", timeout=60, check=channel_check)
+        except TimeoutError:
+            return await ctx.send("⏰ Time expired.")
+
+        target = response.channel_mentions[0]
+        me = ctx.guild.me
+        if me is None or not target.permissions_for(me).send_messages:
+            return await ctx.send("❌ I cannot send messages in that channel.")
+
+        def add_announcement(data):
+            return store.add(data, {
+                "guild_id": ctx.guild.id,
+                "type": platform,
+                "source_url": source_url,
+                "message": message,
+                "channel_id": target.id,
+                "was_live": None,
+                "last_video_id": None,
+            })
+
+        saved, announcement = store.transaction(add_announcement)
+        if not saved or not announcement:
+            return await ctx.send("❌ Failed to save the announcement.")
+
+        await ctx.send(f"✅ Announcement `{announcement['id']}` created for **{ctx.guild.name}** in {target.mention}.")
+
+    @commands.command(name="annonces")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def annonces(self, ctx):
+        announcements = store.for_guild(store.load(), ctx.guild.id)
+        if not announcements:
+            return await ctx.send("📭 No announcements are configured on this server.")
+        embed = discord.Embed(title=f"📢 Announcements — {ctx.guild.name}", description=f"**{len(announcements)}** configured on this server.", color=discord.Color.purple())
+        for announcement in announcements[:25]:
+            channel = f"<#{announcement.get('channel_id')}>" if announcement.get('channel_id') else "Unknown"
+            status = "🟢 LIVE" if announcement.get("type") == "twitch" and announcement.get("was_live") else "🟢 Enabled"
+            embed.add_field(name=f"#{announcement['id']} — {str(announcement.get('type', 'unknown')).capitalize()}", value=f"**Source:** {announcement.get('source_url', 'Unknown')}\n**Channel:** {channel}\n**Status:** {status}\n**Message:** {announcement.get('message', 'No message')}", inline=False)
+        await ctx.send(embed=embed)
+
+    @commands.command(name="test_annonce")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def test_annonce(self, ctx, announcement_id: int):
+        data = store.load()
+        announcement = store.find(data, ctx.guild.id, announcement_id)
+        if not announcement:
+            return await ctx.send(f"❌ Announcement `{announcement_id}` not found on this server.")
+        cog = self.bot.get_cog("Twitch" if announcement.get("type") == "twitch" else "YouTube")
+        test = getattr(cog, "test_announcement", None) if cog else None
+        if not test:
+            return await ctx.send("❌ The required integration is not loaded.")
+        try:
+            success = await test(announcement)
+        except Exception:
+            logger.exception("Announcement test failed for guild %s, announcement %s", ctx.guild.id, announcement_id)
+            success = False
+        await ctx.send("✅ Test announcement sent." if success else "❌ Unable to send the test announcement.")
+
+    @commands.command(name="delete_annonce")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def delete_annonce(self, ctx, announcement_id: int):
+        def remove_announcement(data):
+            return store.remove(data, ctx.guild.id, announcement_id)
+        saved, removed = store.transaction(remove_announcement)
+        if not saved:
+            return await ctx.send("❌ Failed to save the configuration.")
+        if not removed:
+            return await ctx.send(f"❌ Announcement `{announcement_id}` not found on this server.")
+        await ctx.send(f"🗑️ Announcement `{announcement_id}` deleted from **{ctx.guild.name}**.")
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(AnnonceCog(bot))

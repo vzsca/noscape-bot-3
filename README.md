@@ -1,5 +1,49 @@
 # Noscape Bot 3
 
-Dedicated Twitch and YouTube announcement bot for Discord, designed for deployment with Noscape Launcher.
+Dedicated Discord bot for Twitch live-stream and YouTube upload announcements. It is designed to run as an isolated container managed by Noscape Launcher.
 
-Development is in progress.
+## Features
+
+- Twitch live detection with stream title/category updates
+- YouTube latest-upload detection
+- Per-server API credentials configured privately through Discord modals
+- Per-server announcement channels and message templates
+- Persistent configuration in the `/data` volume
+- Docker-friendly stdout logging and non-root runtime
+
+## Commands
+
+- `n!create_annonce` — configure a Twitch or YouTube announcement
+- `n!annonces` — list this server's announcements
+- `n!test_annonce <id>` — send a test announcement
+- `n!delete_annonce <id>` — delete an announcement
+- `n!set_api twitch|yt` — configure API credentials for this server
+- `n!api_status` — show whether API credentials are configured
+- `n!clear_api twitch|yt` — remove credentials
+
+Commands require Discord administrator permissions. The bot needs the Message Content privileged intent for the prefix-based setup flow.
+
+## Configuration
+
+Required environment variable: `DISCORD_TOKEN`. Optional: `BOT_PREFIX` (default `n!`), `NOSCAPE_DATA_DIR` (default repository directory), and `NOSCAPE_LOG_FILE` (empty means stdout only).
+
+Twitch Client ID/Secret and YouTube Data API key are configured per Discord server with `set_api`; they are stored in the persistent data directory with restrictive file permissions on POSIX systems. Do not commit credentials.
+
+## Local development
+
+```bash
+python -m pip install -r requirements.txt
+cp .env.example .env
+python main.py
+```
+
+## Docker / Noscape
+
+The image runs as UID/GID 10001 and persists data in `/data`. Noscape Launcher installs the image from GHCR using the repository's manifest. See `noscape-manifest.json`.
+
+## Announcement templates
+
+Twitch placeholders: `{streamer}`, `{title}`, `{game}`, `{url}`.
+YouTube placeholders: `{channel}`, `{title}`, `{url}`.
+
+Polling intervals are 60 seconds for Twitch and 120 seconds for YouTube. The first observed state is recorded without sending an announcement, preventing old streams/videos from being announced immediately after setup.
