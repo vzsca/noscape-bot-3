@@ -21,7 +21,7 @@ Dedicated Discord bot for Twitch live-stream and YouTube upload announcements. I
 - `n!api_status` — show whether API credentials are configured
 - `n!clear_api twitch|yt` — remove credentials
 
-Commands require Discord administrator permissions. The bot needs the Message Content privileged intent for the prefix-based setup flow.
+Commands require Discord administrator permissions. The bot needs the Message Content privileged intent for the prefix-based setup flow. Enable that privileged intent in the Discord Developer Portal. Grant the bot View Channels, Send Messages, Embed Links and Read Message History permissions in the announcement channels.
 
 ## Configuration
 
