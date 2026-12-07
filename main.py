@@ -31,13 +31,18 @@ bot = commands.Bot(command_prefix=os.getenv("BOT_PREFIX", "n!").strip() or "n!",
 @bot.event
 async def on_ready():
     logger.info("Logged in as %s (ID: %s)", bot.user, bot.user.id if bot.user else "unknown")
+    try:
+        synced = await bot.tree.sync()
+        logger.info("Synced %d application command(s).", len(synced))
+    except discord.HTTPException:
+        logger.exception("Could not sync application commands.")
 
 
 async def main():
-    for extension in ("cogs.api_config", "cogs.annonce", "cogs.twitch", "cogs.youtube"):
-        await bot.load_extension(extension)
-        logger.info("Extension loaded: %s", extension)
     async with bot:
+        for extension in ("cogs.api_config", "cogs.annonce", "cogs.twitch", "cogs.youtube"):
+            await bot.load_extension(extension)
+            logger.info("Extension loaded: %s", extension)
         await bot.start(TOKEN)
 
 
