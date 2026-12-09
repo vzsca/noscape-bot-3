@@ -59,6 +59,7 @@ def test_twitch_auth_error_log_does_not_expose_client_secret(monkeypatch, caplog
     )
     cog = TwitchCog.__new__(TwitchCog)
     cog._tokens = {}
+    cog._backoff_until = {}
 
     result = asyncio.run(cog._get_access_token(FailedSession(secret), 123))
 
