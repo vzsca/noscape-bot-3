@@ -119,19 +119,37 @@ if [[ -n "$attached_containers" ]]; then
   echo "Refusing to publish: target volume became attached to a container." >&2
   exit 1
 fi
-copy_archive='import os, shutil
+copy_archive='import os, shutil, tempfile
 source = "/staging"
 target = "/restore"
 if os.listdir(target):
     raise SystemExit("Target volume is no longer empty. No files were published.")
-shutil.copytree(source, target, dirs_exist_ok=True, copy_function=shutil.copy2)
-for current, directories, files in os.walk(target, followlinks=False):
-    os.chown(current, 10001, 10001)
-    for name in directories + files:
-        path = os.path.join(current, name)
-        if os.path.islink(path):
-            raise SystemExit("Unexpected symbolic link while publishing restored data.")
-        os.chown(path, 10001, 10001)'
+temporary = tempfile.mkdtemp(prefix=".noscape-restore-", dir=target)
+published = []
+try:
+    shutil.copytree(source, temporary, dirs_exist_ok=True, copy_function=shutil.copy2)
+    for current, directories, files in os.walk(temporary, followlinks=False):
+        os.chown(current, 10001, 10001)
+        for name in directories + files:
+            path = os.path.join(current, name)
+            if os.path.islink(path):
+                raise SystemExit("Unexpected symbolic link while publishing restored data.")
+            os.chown(path, 10001, 10001)
+    # Move only fully copied top-level entries into the volume root.
+    for name in os.listdir(temporary):
+        os.replace(os.path.join(temporary, name), os.path.join(target, name))
+        published.append(name)
+except BaseException:
+    # The target was empty at entry; roll back entries created by this run.
+    for name in reversed(published):
+        path = os.path.join(target, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+    raise
+finally:
+    shutil.rmtree(temporary, ignore_errors=False)'
 echo "Publishing validated data into empty target volume '$volume'..."
 # The source may contain mode-0600 files owned by UID 10001, while the
 # fresh target volume is root-owned. DAC_OVERRIDE is needed only for this

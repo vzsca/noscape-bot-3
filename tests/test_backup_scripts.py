@@ -150,7 +150,7 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'if [[ "$owner" == "$staging_id" ]]' in script
     assert '--volume "$staging_volume:/restore"' in script
     assert '--volume "$staging_volume:/staging:ro"' in script
-    assert 'shutil.copytree(source, target, dirs_exist_ok=True' in script
+    assert 'shutil.copytree(source, temporary, dirs_exist_ok=True, copy_function=shutil.copy2)' in script
     assert script.count('age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup"') == 1
 
 
@@ -546,6 +546,9 @@ printf 'ciphertext'
     assert "noscape-restore-" in run_calls[2]
     assert "target-volume:/restore" in run_calls[2]
     assert "if os.listdir(target):" in restore_script
+    assert "temporary = tempfile.mkdtemp(prefix=\".noscape-restore-\", dir=target)" in restore_script
+    assert "for name in reversed(published):" in restore_script
+    assert "shutil.rmtree(temporary, ignore_errors=False)" in restore_script
     assert "volume rm noscape-restore-" in calls
 
 
