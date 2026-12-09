@@ -138,20 +138,22 @@ class _ApiResponse:
 
 
 class _TwitchSession:
-    def __init__(self, *, get_status=200, get_error=None, post_status=200):
+    def __init__(self, *, get_status=200, get_error=None, get_payload=None, post_status=200, post_payload=None):
         self.get_status = get_status
         self.get_error = get_error
+        self.get_payload = get_payload or {"data": []}
         self.post_status = post_status
+        self.post_payload = post_payload or {"access_token": "token", "expires_in": 3600}
         self.get_calls = 0
         self.post_calls = 0
 
     def get(self, *args, **kwargs):
         self.get_calls += 1
-        return _ApiResponse(self.get_status, {"data": []}, self.get_error)
+        return _ApiResponse(self.get_status, self.get_payload, self.get_error)
 
     def post(self, *args, **kwargs):
         self.post_calls += 1
-        return _ApiResponse(self.post_status, {"access_token": "token", "expires_in": 3600})
+        return _ApiResponse(self.post_status, self.post_payload)
 
 
 def test_twitch_helix_server_error_sets_backoff_and_skips_followup(monkeypatch):
@@ -213,6 +215,49 @@ def test_twitch_auth_server_error_sets_credential_backoff(monkeypatch):
     cog._tokens = {}
     cog._backoff_until = {}
     session = _TwitchSession(post_status=503)
+
+    result = asyncio.run(cog._get_access_token(session, 123))
+
+    assert result is None
+    assert session.post_calls == 1
+    assert cog._backoff_until[("client-id", "client-secret")] > time.time()
+
+
+
+def test_twitch_helix_invalid_payload_sets_backoff(monkeypatch):
+    import cogs.twitch as twitch_module
+
+    monkeypatch.setattr(
+        twitch_module.integration_config,
+        "get_twitch_credentials",
+        lambda guild_id: ("client-id", "client-secret"),
+    )
+    cog = TwitchCog.__new__(TwitchCog)
+    key = ("client-id", "client-secret")
+    cog._tokens = {key: ("token", time.time() + 3600)}
+    cog._stream_cache = {}
+    cog._backoff_until = {}
+    session = _TwitchSession(get_payload={"unexpected": "shape"})
+
+    result = asyncio.run(cog._get_streams(session, 123, ["streamer"]))
+
+    assert result == {}
+    assert session.get_calls == 1
+    assert cog._backoff_until[key] > time.time()
+
+
+def test_twitch_auth_invalid_payload_sets_backoff(monkeypatch):
+    import cogs.twitch as twitch_module
+
+    monkeypatch.setattr(
+        twitch_module.integration_config,
+        "get_twitch_credentials",
+        lambda guild_id: ("client-id", "client-secret"),
+    )
+    cog = TwitchCog.__new__(TwitchCog)
+    cog._tokens = {}
+    cog._backoff_until = {}
+    session = _TwitchSession(post_payload=["unexpected", "shape"])
 
     result = asyncio.run(cog._get_access_token(session, 123))
 
