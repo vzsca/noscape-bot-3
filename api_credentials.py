@@ -48,15 +48,23 @@ def _read_file() -> dict[str, dict[str, dict[str, str]]]:
     clean: dict[str, dict[str, dict[str, str]]] = {}
     for guild_id, values in data.items():
         if not isinstance(guild_id, str) or not guild_id.isdigit() or int(guild_id) <= 0:
-            continue
+            raise JsonStoreError(f"Invalid guild ID in API credential store: {CONFIG_FILE}")
         if not isinstance(values, dict):
-            continue
+            raise JsonStoreError(f"Invalid credential record for guild {guild_id}: {CONFIG_FILE}")
         platforms: dict[str, dict[str, str]] = {}
         for platform, credentials in values.items():
             if platform not in {"twitch", "youtube"} or not isinstance(credentials, dict):
-                continue
-            if all(isinstance(key, str) and isinstance(value, str) for key, value in credentials.items()):
-                platforms[platform] = dict(credentials)
+                raise JsonStoreError(
+                    f"Invalid {platform!r} credential record for guild {guild_id}: {CONFIG_FILE}"
+                )
+            if not all(
+                isinstance(key, str) and isinstance(value, str) and value
+                for key, value in credentials.items()
+            ):
+                raise JsonStoreError(
+                    f"Invalid credential values for guild {guild_id}, platform {platform}: {CONFIG_FILE}"
+                )
+            platforms[platform] = dict(credentials)
         if platforms:
             clean[guild_id] = platforms
     return clean
