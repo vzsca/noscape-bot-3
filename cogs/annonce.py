@@ -24,7 +24,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
             parsed = urlparse(url.strip())
             if parsed.scheme not in {"http", "https"}:
                 return None
-            host = parsed.netloc.lower().split(":")[0]
+            if parsed.username is not None or parsed.password is not None or parsed.port not in {None, 80, 443}:
+                return None
+            host = parsed.hostname
+            if not host:
+                return None
             if host in {"twitch.tv", "www.twitch.tv"}:
                 return "twitch"
             if host in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
