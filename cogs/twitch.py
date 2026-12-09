@@ -86,8 +86,9 @@ class TwitchCog(commands.Cog, name="Twitch"):
                     return None
                 self._tokens[key] = (token, time.time() + max(30, expires_in - 60))
                 return client_id, token
-        except (aiohttp.ClientError, ValueError):
-            logger.exception("Twitch authentication request failed.")
+        except (aiohttp.ClientError, ValueError) as exc:
+            # aiohttp exceptions may include the request URL, which contains client_secret.
+            logger.warning("Twitch authentication request failed (%s).", type(exc).__name__)
             return None
 
     async def _get_streams(self, session, guild_id, logins):
@@ -136,8 +137,13 @@ class TwitchCog(commands.Cog, name="Twitch"):
                         logger.warning("Twitch API returned HTTP %s.", response.status)
                         break
                     streams = (await response.json()).get("data", [])
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-                logger.exception("Unable to check %s Twitch channel(s).", len(chunk))
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                # Avoid logging exception text: request diagnostics can expose sensitive URLs.
+                logger.warning(
+                    "Unable to check %s Twitch channel(s) (%s).",
+                    len(chunk),
+                    type(exc).__name__,
+                )
                 break
 
             live = {}
