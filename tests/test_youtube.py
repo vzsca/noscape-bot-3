@@ -30,8 +30,8 @@ def test_latest_video_lookup_cache_is_shared_by_api_key_and_channel():
     )
 
     session = SimpleNamespace()
-    first = asyncio.run(cog._get_latest_video(session, "API_KEY", "UC123"))
-    second = asyncio.run(cog._get_latest_video(session, "API_KEY", "UC123"))
+    first = asyncio.run(cog._get_recent_videos(session, "API_KEY", "UC123"))
+    second = asyncio.run(cog._get_recent_videos(session, "API_KEY", "UC123"))
 
     assert first == second
     cog._get_uploads_playlist.assert_awaited_once_with(session, "API_KEY", "UC123")
@@ -104,14 +104,14 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
     monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=session))
     monkeypatch.setattr(
         cog,
-        "_get_latest_video",
+        "_get_recent_videos",
         AsyncMock(
-            return_value={
+            return_value=[{
                 "video_id": "new",
                 "channel": "Creator",
                 "title": "New video",
                 "url": "https://www.youtube.com/watch?v=new",
-            }
+            }]
         ),
     )
     monkeypatch.setattr(cog, "_send_announcement", AsyncMock(return_value=True))
@@ -125,7 +125,7 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
 
     asyncio.run(cog._poll_youtube_announcements())
 
-    cog._get_latest_video.assert_awaited_once_with(
+    cog._get_recent_videos.assert_awaited_once_with(
         session,
         "API_KEY",
         "UC123",
@@ -161,7 +161,7 @@ def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
     monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
     monkeypatch.setattr(
         cog,
-        "_get_latest_video",
+        "_get_recent_videos",
         AsyncMock(return_value={
             "video_id": "new",
             "channel": "Creator",
@@ -207,7 +207,7 @@ def _youtube_poll_fixture(monkeypatch, persisted, video):
         lambda guild_id: "API_KEY",
     )
     monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
-    monkeypatch.setattr(cog, "_get_latest_video", AsyncMock(return_value=video))
+    monkeypatch.setattr(cog, "_get_recent_videos", AsyncMock(return_value=[video] if video else None))
     return cog
 
 
@@ -381,7 +381,7 @@ def test_stale_youtube_poll_does_not_persist_after_message_template_edit(monkeyp
         lambda guild_id: "API_KEY",
     )
     monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
-    monkeypatch.setattr(cog, "_get_latest_video", AsyncMock(return_value=video))
+    monkeypatch.setattr(cog, "_get_recent_videos", AsyncMock(return_value=[video] if video else None))
     cog._send_announcement = AsyncMock(return_value=True)
     saved = {}
 
