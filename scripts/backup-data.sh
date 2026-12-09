@@ -38,9 +38,10 @@ fi
 
 mkdir -p "$(dirname "$output")"
 umask 077
-temp_output="$(mktemp "${output}.tmp.XXXXXX")"
+temp_dir="$(mktemp -d "${output}.tmp.XXXXXX")"
+temp_output="$temp_dir/backup.tar.gz.age"
 cleanup() {
-  rm -f "$temp_output"
+  rm -rf "$temp_dir"
   if [[ "$was_running" == "true" ]]; then
     docker compose start bot >/dev/null
   fi
