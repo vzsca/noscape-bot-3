@@ -99,8 +99,9 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                         logger.warning("YouTube API limit/error HTTP %s; backing off.", response.status)
                     return None, response.status
                 return await response.json(), 200
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
-            logger.exception("YouTube API request failed.")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            # YouTube API keys are query parameters; exception text may contain the full URL.
+            logger.warning("YouTube API request failed (%s).", type(exc).__name__)
             return None, None
 
     async def _resolve_channel_id(self, session, api_key, source_url):
