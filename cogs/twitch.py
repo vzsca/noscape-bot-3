@@ -24,6 +24,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
         self._tokens = {}
         self._stream_cache = {}
         self._backoff_until = {}
+        # Retry state persistence without repeating a Discord send in this process.
+        self._pending_state_updates = {}
         self._session = None
         self.twitch_task.start()
 
@@ -271,7 +273,9 @@ class TwitchCog(commands.Cog, name="Twitch"):
             return
 
         session = await self._get_session()
-        updates = {}
+        if not hasattr(self, "_pending_state_updates"):
+            self._pending_state_updates = {}
+        updates = {key: dict(value) for key, value in self._pending_state_updates.items()}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
                 item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
@@ -302,6 +306,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
 
         for announcement, login, credentials in parsed:
             guild_id = int(announcement["guild_id"])
+            if (guild_id, announcement.get("id")) in updates:
+                continue  # retry persistence first; do not repeat an already-sent announcement
             result = statuses.get(credentials, {})
             if login not in result:
                 continue  # transient API failure: preserve the last known state
@@ -344,6 +350,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
                 }
 
         if updates:
+            self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
+
             def apply_updates(current):
                 count = 0
                 for item in current["announcements"]:
@@ -359,7 +367,10 @@ class TwitchCog(commands.Cog, name="Twitch"):
 
             saved, _ = await asyncio.to_thread(store.transaction, apply_updates)
             if not saved:
-                logger.error("Could not persist Twitch announcement state updates.")
+                logger.error("Could not persist Twitch announcement state updates; retaining them for retry.")
+            else:
+                for key in updates:
+                    self._pending_state_updates.pop(key, None)
 
     @twitch_task.before_loop
     async def before_twitch_task(self):
