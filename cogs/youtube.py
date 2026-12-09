@@ -396,9 +396,42 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                 for item in unseen:
                     if not await self._send_announcement(announcement, item):
                         break
-                    # Keep the last successful upload for the state write below.
-                    # If a later send fails, the next poll resumes after this video.
-                    updates.setdefault(announcement_key, {})["last_video_id"] = item["video_id"]
+
+                    # Commit each successful delivery immediately. A process crash
+                    # later in a catch-up batch then only risks the current send,
+                    # not every earlier upload in that batch.
+                    progress = dict(updates.get(announcement_key, {}))
+                    progress["last_video_id"] = item["video_id"]
+
+                    def apply_progress(current):
+                        for stored in current["announcements"]:
+                            key = (stored.get("guild_id"), stored.get("id"))
+                            if key == announcement_key and (
+                                stored.get("type"),
+                                stored.get("source_url"),
+                                stored.get("channel_id"),
+                                stored.get("message"),
+                            ) == expected_identity.get(key):
+                                stored.update(progress)
+                                return True
+                        return False
+
+                    saved, _ = await asyncio.to_thread(store.transaction, apply_progress)
+                    if not saved:
+                        # Keep the acknowledged send in memory and retry only the
+                        # state write next cycle; do not send further uploads yet.
+                        self._pending_state_updates[announcement_key] = progress
+                        updates.pop(announcement_key, None)
+                        logger.error(
+                            "Could not persist YouTube delivery progress for guild %s, announcement %s; retaining it for retry.",
+                            announcement["guild_id"],
+                            announcement.get("id"),
+                        )
+                        break
+
+                    self._pending_state_updates.pop(announcement_key, None)
+                    updates.pop(announcement_key, None)
+                    announcement["last_video_id"] = item["video_id"]
 
         if updates:
             self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
