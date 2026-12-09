@@ -2,6 +2,7 @@
 
 import copy
 import os
+import stat
 import threading
 
 from storage_paths import data_path
@@ -39,11 +40,28 @@ def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
     return copy.deepcopy(_cached_view())
 
 
+def _restrict_file_permissions() -> None:
+    """Restrict the existing credential file without following a swapped symlink."""
+    if os.name == "nt":
+        return
+    fd: int | None = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(CONFIG_FILE, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise JsonStoreError(f"Refusing to change permissions on a non-regular credential file: {CONFIG_FILE}")
+        os.fchmod(fd, 0o600)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise JsonStoreError(f"Unable to restrict API credential file permissions: {CONFIG_FILE}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def _read_file() -> dict[str, dict[str, dict[str, str]]]:
-    if CONFIG_FILE.is_symlink():
-        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
-    if os.name != "nt" and CONFIG_FILE.exists():
-        CONFIG_FILE.chmod(0o600)
+    _restrict_file_permissions()
     data = load_object(CONFIG_FILE, {})
     if not isinstance(data, dict):
         raise JsonStoreError(f"Invalid JSON structure in {CONFIG_FILE}")
