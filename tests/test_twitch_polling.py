@@ -233,3 +233,11 @@ def test_same_credentials_across_guilds_share_a_batched_lookup(monkeypatch):
 
     assert len(session.get_calls) == 1
     assert cog._send_announcement.await_count == 2
+
+
+def test_twitch_polling_loop_survives_unexpected_errors(monkeypatch):
+    def broken():
+        raise RuntimeError("corrupt store")
+    monkeypatch.setattr(twitch_module.store, "load", broken)
+    cog = make_loop_cog(FakeSession())
+    asyncio.run(TwitchCog.twitch_task.coro(cog))

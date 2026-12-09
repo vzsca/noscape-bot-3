@@ -10,9 +10,33 @@ from safe_json import JsonStoreError, atomic_write, load_object
 
 CONFIG_FILE = data_path("api_credentials.json")
 _LOCK = threading.RLock()
+_CACHE: tuple[tuple[str, tuple[int, int, int] | None], dict] | None = None
+
+
+def _signature() -> tuple[int, int, int] | None:
+    try:
+        stat = CONFIG_FILE.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _cached_view() -> dict[str, dict[str, dict[str, str]]]:
+    """Shared validated view, refreshed whenever the backing file changes."""
+    global _CACHE
+    key = (str(CONFIG_FILE), _signature())
+    if _CACHE is not None and _CACHE[0] == key:
+        return _CACHE[1]
+    clean = _read_file()
+    _CACHE = ((str(CONFIG_FILE), _signature()), clean)
+    return clean
 
 
 def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
+    return copy.deepcopy(_cached_view())
+
+
+def _read_file() -> dict[str, dict[str, dict[str, str]]]:
     if os.name != "nt" and CONFIG_FILE.exists():
         CONFIG_FILE.chmod(0o600)
     data = load_object(CONFIG_FILE, {})
@@ -37,12 +61,14 @@ def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
 
 def _save_unlocked(data: dict[str, dict[str, dict[str, str]]]) -> None:
     mode = 0o600 if os.name != "nt" else None
+    global _CACHE
+    _CACHE = None
     atomic_write(CONFIG_FILE, data, mode=mode)
 
 
 def get(guild_id: int, platform: str) -> dict[str, str] | None:
     with _LOCK:
-        values = _load_unlocked().get(str(guild_id), {}).get(platform)
+        values = _cached_view().get(str(guild_id), {}).get(platform)
         return copy.deepcopy(values) if isinstance(values, dict) else None
 
 

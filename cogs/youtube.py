@@ -18,6 +18,7 @@ POLL_INTERVAL_SECONDS = 120
 CHANNEL_CACHE_TTL = 86400
 LATEST_CACHE_TTL = 90
 BACKOFF_SECONDS = 120
+MAX_CONCURRENT_API_CALLS = 5
 
 
 class YouTubeCog(commands.Cog, name="YouTube"):
@@ -243,7 +244,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         try:
             await channel.send(
                 self._format_message(message, video_data),
-                allowed_mentions=discord.AllowedMentions(everyone=True, roles=True, users=True),
+                allowed_mentions=discord.AllowedMentions.none(),
             )
             return True
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
@@ -266,7 +267,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
     async def _poll_youtube_announcements(self):
         self._prune_caches()
-        data = store.load()
+        data = await asyncio.to_thread(store.load)
         announcements = [
             announcement
             for announcement in data["announcements"]
@@ -278,36 +279,61 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         session = await self._get_session()
         updates = {}
         channel_checks = {}
+        semaphore = asyncio.Semaphore(MAX_CONCURRENT_API_CALLS)
 
-        # First resolve each announcement to an API key + channel ID. This keeps
-        # the API identity separate from the guild so the same channel can be
-        # fetched once and reused by every guild using the same API key.
+        async def limited(coro):
+            async with semaphore:
+                return await coro
+
+        pending = []
+        resolve_keys = {}
         for announcement in announcements:
             guild_id = int(announcement["guild_id"])
             api_key = integration_config.get_youtube_api_key(guild_id)
             if not api_key:
                 continue
-
             source = announcement.get("source_url", "")
             if not source:
                 continue
+            pending.append((announcement, guild_id, api_key, source))
+            if not announcement.get("youtube_channel_id"):
+                resolve_keys.setdefault((api_key, source), None)
 
+        keys = list(resolve_keys)
+        resolved = await asyncio.gather(
+            *(limited(self._resolve_channel_id(session, api_key, source)) for api_key, source in keys),
+            return_exceptions=True,
+        )
+        for key, value in zip(keys, resolved, strict=True):
+            if isinstance(value, asyncio.CancelledError):
+                raise value
+            if isinstance(value, Exception):
+                logger.warning("YouTube channel resolution failed: %s", value)
+                value = None
+            resolve_keys[key] = value
+
+        for announcement, guild_id, api_key, source in pending:
             channel_id = announcement.get("youtube_channel_id")
             if not channel_id:
-                channel_id = await self._resolve_channel_id(session, api_key, source)
+                channel_id = resolve_keys.get((api_key, source))
                 if not channel_id:
                     continue
                 announcement_key = (guild_id, announcement.get("id"))
                 updates.setdefault(announcement_key, {})["youtube_channel_id"] = channel_id
                 announcement["youtube_channel_id"] = channel_id
+            channel_checks.setdefault((api_key, channel_id), []).append(announcement)
 
-            cache_key = (api_key, channel_id)
-            channel_checks.setdefault(cache_key, []).append(announcement)
-
-        # One YouTube API lookup per unique API key + channel, no matter how
-        # many guilds or announcements use that same channel.
-        for (api_key, channel_id), grouped_announcements in channel_checks.items():
-            video = await self._get_latest_video(session, api_key, channel_id)
+        check_keys = list(channel_checks)
+        videos = await asyncio.gather(
+            *(limited(self._get_latest_video(session, api_key, channel_id)) for api_key, channel_id in check_keys),
+            return_exceptions=True,
+        )
+        for cache_key, video in zip(check_keys, videos, strict=True):
+            if isinstance(video, asyncio.CancelledError):
+                raise video
+            if isinstance(video, Exception):
+                logger.warning("YouTube latest-video lookup failed: %s", video)
+                continue
             if not video:
                 continue
 
@@ -338,11 +364,18 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                         count += 1
                 return count
 
-            store.transaction(apply_updates)
+            saved, _ = await asyncio.to_thread(store.transaction, apply_updates)
+            if not saved:
+                logger.error("Could not persist YouTube announcement state updates.")
 
     @tasks.loop(seconds=POLL_INTERVAL_SECONDS)
     async def youtube_task(self):
-        await self._poll_youtube_announcements()
+        try:
+            await self._poll_youtube_announcements()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("YouTube polling cycle failed; retrying next interval.")
 
     @youtube_task.before_loop
     async def before_youtube_task(self):
