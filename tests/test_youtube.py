@@ -162,12 +162,12 @@ def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
     monkeypatch.setattr(
         cog,
         "_get_recent_videos",
-        AsyncMock(return_value={
+        AsyncMock(return_value=[{
             "video_id": "new",
             "channel": "Creator",
             "title": "New video",
             "url": "https://www.youtube.com/watch?v=new",
-        }),
+        }]),
     )
     monkeypatch.setattr(cog, "_send_announcement", AsyncMock(return_value=True))
     saved = {}
