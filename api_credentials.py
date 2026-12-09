@@ -123,7 +123,7 @@ def set_credentials(guild_id: int, platform: str, credentials: dict[str, str]) -
             isinstance(key, str)
             and isinstance(value, str)
             and value.strip()
-            and "\\x00" not in value
+            and "\x00" not in value
             for key, value in credentials.items()
         )
     ):
