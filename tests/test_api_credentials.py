@@ -153,3 +153,29 @@ def test_unknown_platform_record_is_not_silently_discarded(tmp_path, monkeypatch
     with pytest.raises(JsonStoreError):
         api_credentials.get(1, "youtube")
     assert json.loads(config_file.read_text(encoding="utf-8")) == original
+
+def test_cached_credentials_do_not_bypass_symlink_protection(tmp_path, monkeypatch):
+    import os
+
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    if os.name == "nt":
+        pytest.skip("Symlink creation requires elevated privileges on Windows.")
+
+    config_file = tmp_path / "api_credentials.json"
+    target_file = tmp_path / "credentials-target.json"
+    config_file.write_text(
+        '{"1": {"youtube": {"api_key": "existing-secret"}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+
+    assert api_credentials.get(1, "youtube")["api_key"] == "existing-secret"
+    config_file.rename(target_file)
+    config_file.symlink_to(target_file)
+
+    with pytest.raises(JsonStoreError, match="symbolic link"):
+        api_credentials.get(1, "youtube")

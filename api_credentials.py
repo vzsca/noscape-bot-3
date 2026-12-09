@@ -14,6 +14,8 @@ _CACHE: tuple[tuple[str, tuple[int, int, int] | None], dict] | None = None
 
 
 def _signature() -> tuple[int, int, int] | None:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
     try:
         stat = CONFIG_FILE.stat()
     except FileNotFoundError:
