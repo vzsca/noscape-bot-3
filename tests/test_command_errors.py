@@ -24,7 +24,7 @@ def test_max_concurrency_returns_actionable_message():
     asyncio.run(handle_command_error(ctx, error))
 
     ctx.send.assert_awaited_once()
-    assert "déjà en cours" in ctx.send.await_args.args[0]
+    assert "already have an announcement setup in progress" in ctx.send.await_args.args[0]
 
 
 def test_missing_permissions_returns_safe_message():
@@ -34,7 +34,7 @@ def test_missing_permissions_returns_safe_message():
     asyncio.run(handle_command_error(ctx, error))
 
     ctx.send.assert_awaited_once()
-    assert "permissions nécessaires" in ctx.send.await_args.args[0]
+    assert "permissions required" in ctx.send.await_args.args[0]
 
 
 def test_unknown_command_is_ignored():
