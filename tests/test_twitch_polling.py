@@ -145,12 +145,14 @@ def make_loop_cog(session):
     return cog
 
 
-def run_poll(monkeypatch, announcements, session):
+def run_poll(monkeypatch, announcements, session, replacement=None):
     use_credentials(monkeypatch)
     saved = {}
 
     def transaction(mutator):
         data = {"announcements": [dict(item) for item in announcements]}
+        if replacement:
+            data["announcements"][0].update(replacement)
         mutator(data)
         saved["data"] = data
         return True, None
@@ -252,3 +254,19 @@ def test_same_credentials_across_guilds_share_a_batched_lookup(monkeypatch):
 
     assert len(session.get_calls) == 1
     assert cog._send_announcement.await_count == 2
+
+
+def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
+    rows = [announcement(was_live=False)]
+
+    _, saved = run_poll(
+        monkeypatch,
+        rows,
+        FakeSession(live={"streamer": True}),
+        replacement={"source_url": "https://twitch.tv/another-streamer"},
+    )
+
+    item = saved["announcements"][0]
+    assert item["source_url"] == "https://twitch.tv/another-streamer"
+    assert item["was_live"] is False
+    assert "discord_message_id" not in item
