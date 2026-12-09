@@ -252,3 +252,29 @@ def test_catchup_persists_progress_when_a_later_send_fails(monkeypatch):
 
     assert cog._send_announcement.await_count == 2
     assert data["announcements"][0]["last_video_id"] == "video-2"
+
+
+
+def test_recent_video_lookup_requests_bounded_playlist_window(monkeypatch):
+    cog = make_cog()
+    cog._get_uploads_playlist = AsyncMock(return_value="uploads-1")
+    payload = {
+        "items": [
+            {
+                "contentDetails": {"videoId": "new"},
+                "snippet": {"title": "New", "channelTitle": "Creator"},
+            },
+            {
+                "contentDetails": {"videoId": "old"},
+                "snippet": {"title": "Old", "channelTitle": "Creator"},
+            },
+        ]
+    }
+    api_get = AsyncMock(return_value=(payload, 200))
+    cog._api_get = api_get
+
+    videos = asyncio.run(cog._get_recent_videos(object(), "api-key-123", "UC1"))
+
+    assert [item["video_id"] for item in videos] == ["new", "old"]
+    assert api_get.await_args.args[2] == "youtube/v3/playlistItems"
+    assert api_get.await_args.args[3]["maxResults"] == youtube_module.MAX_CATCHUP_VIDEOS
