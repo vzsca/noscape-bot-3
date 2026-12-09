@@ -179,3 +179,44 @@ def test_cached_credentials_do_not_bypass_symlink_protection(tmp_path, monkeypat
 
     with pytest.raises(JsonStoreError, match="symbolic link"):
         api_credentials.get(1, "youtube")
+
+
+
+def test_empty_or_unexpected_credential_fields_fail_closed(tmp_path, monkeypatch):
+    import json
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    config_file = tmp_path / "api_credentials.json"
+    cases = [
+        {"1": {"youtube": {}}},
+        {"1": {"youtube": {"api_key": "valid-key", "extra": "unexpected"}}},
+        {"1": {"twitch": {"client_id": "valid-client-id"}}},
+        {"1": {"twitch": {"client_id": "valid-client-id", "client_secret": " "}}},
+    ]
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    for malformed in cases:
+        config_file.write_text(json.dumps(malformed), encoding="utf-8")
+        monkeypatch.setattr(api_credentials, "_CACHE", None)
+        with pytest.raises(JsonStoreError):
+            api_credentials.get(1, "youtube")
+        assert json.loads(config_file.read_text(encoding="utf-8")) == malformed
+
+
+
+def test_set_credentials_rejects_unexpected_fields_without_writing(tmp_path, monkeypatch):
+    import pytest
+
+    config_file = tmp_path / "api_credentials.json"
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+
+    with pytest.raises(ValueError):
+        api_credentials.set_credentials(1, "youtube", {"api_key": "valid-key", "extra": "value"})
+    with pytest.raises(ValueError):
+        api_credentials.set_credentials(1, "twitch", {"client_id": "valid-id"})
+    with pytest.raises(ValueError):
+        api_credentials.set_credentials(1, "youtube", {"api_key": " "})
+
+    assert not config_file.exists()

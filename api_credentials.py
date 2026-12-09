@@ -1,7 +1,9 @@
 """Persistent, guild-isolated storage for per-server API credentials."""
 
 import copy
+import errno
 import os
+import stat
 import threading
 
 from storage_paths import data_path
@@ -39,11 +41,32 @@ def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
     return copy.deepcopy(_cached_view())
 
 
+def _restrict_file_permissions() -> None:
+    """Restrict the existing credential file without following a swapped symlink."""
+    if os.name == "nt":
+        return
+    fd: int | None = None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(CONFIG_FILE, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise JsonStoreError(f"Refusing to change permissions on a non-regular credential file: {CONFIG_FILE}")
+        os.fchmod(fd, 0o600)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise JsonStoreError(
+                f"Refusing to access API credentials through a symbolic link: {CONFIG_FILE}"
+            ) from exc
+        raise JsonStoreError(f"Unable to restrict API credential file permissions: {CONFIG_FILE}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def _read_file() -> dict[str, dict[str, dict[str, str]]]:
-    if CONFIG_FILE.is_symlink():
-        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
-    if os.name != "nt" and CONFIG_FILE.exists():
-        CONFIG_FILE.chmod(0o600)
+    _restrict_file_permissions()
     data = load_object(CONFIG_FILE, {})
     if not isinstance(data, dict):
         raise JsonStoreError(f"Invalid JSON structure in {CONFIG_FILE}")
@@ -59,8 +82,9 @@ def _read_file() -> dict[str, dict[str, dict[str, str]]]:
                 raise JsonStoreError(
                     f"Invalid {platform!r} credential record for guild {guild_id}: {CONFIG_FILE}"
                 )
-            if not all(
-                isinstance(key, str) and isinstance(value, str) and value
+            expected_keys = {"client_id", "client_secret"} if platform == "twitch" else {"api_key"}
+            if set(credentials) != expected_keys or not all(
+                isinstance(key, str) and isinstance(value, str) and value.strip()
                 for key, value in credentials.items()
             ):
                 raise JsonStoreError(
@@ -92,8 +116,18 @@ def set_credentials(guild_id: int, platform: str, credentials: dict[str, str]) -
         raise ValueError("guild_id must be positive")
     if platform not in {"twitch", "youtube"}:
         raise ValueError("unsupported platform")
-    if not credentials or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in credentials.items()):
-        raise ValueError("credentials must contain non-empty string values")
+    expected_keys = {"client_id", "client_secret"} if platform == "twitch" else {"api_key"}
+    if (
+        set(credentials) != expected_keys
+        or not all(
+            isinstance(key, str)
+            and isinstance(value, str)
+            and value.strip()
+            and "\\x00" not in value
+            for key, value in credentials.items()
+        )
+    ):
+        raise ValueError(f"{platform} credentials must match the required non-empty fields")
     with _LOCK:
         data = _load_unlocked()
         data.setdefault(str(guild_id), {})[platform] = dict(credentials)

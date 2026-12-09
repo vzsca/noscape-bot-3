@@ -50,12 +50,18 @@ def _normalize(data: object) -> dict:
 
 
 def _load_unlocked() -> dict:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to read announcement configuration through a symbolic link: {CONFIG_FILE}")
     data = load_object(CONFIG_FILE, {"announcements": []})
     return _normalize(data)
 
 
 def _save_unlocked(data: dict) -> bool:
     try:
+        if CONFIG_FILE.is_symlink():
+            raise JsonStoreError(
+                f"Refusing to replace announcement configuration through a symbolic link: {CONFIG_FILE}"
+            )
         atomic_write(CONFIG_FILE, _normalize(data))
         return True
     except JsonStoreError:

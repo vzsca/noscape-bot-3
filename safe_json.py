@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import tempfile
 from pathlib import Path
 
@@ -16,15 +17,28 @@ class JsonStoreError(RuntimeError):
 
 
 def load_object(path: Path, default: object) -> object:
-    """Load JSON without silently treating corruption as an empty store."""
+    """Load a regular JSON file without following symlinks or blocking on special files."""
+    fd: int | None = None
     try:
-        with path.open("r", encoding="utf-8") as file:
+        # O_NOFOLLOW closes the check/open race on platforms that support it.
+        # O_NONBLOCK prevents a replaced path to a FIFO from hanging the bot.
+        if path.is_symlink() and not hasattr(os, "O_NOFOLLOW"):
+            raise JsonStoreError(f"Refusing to read JSON through a symbolic link: {path}")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise JsonStoreError(f"Refusing to read a non-regular JSON file: {path}")
+        with os.fdopen(fd, "r", encoding="utf-8") as file:
+            fd = None
             return json.load(file)
     except FileNotFoundError:
         return default
     except (OSError, json.JSONDecodeError) as exc:
         logger.error("Unable to safely load JSON file %s: %s", path, exc)
         raise JsonStoreError(f"Unable to load JSON file: {path}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def _fsync_directory(directory: Path) -> None:
