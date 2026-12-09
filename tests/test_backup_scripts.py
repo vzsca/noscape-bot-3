@@ -609,7 +609,13 @@ exit 3
     assert " run " not in f" {calls} "
 
 
-def _run_restore_publisher(tmp_path: Path, *, fail_after_first_move: bool = False):
+def _run_restore_publisher(
+    tmp_path: Path,
+    *,
+    fail_after_first_move: bool = False,
+    fail_during_copy: bool = False,
+    fail_rollback: bool = False,
+):
     script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
     match = re.search(r"""copy_archive='(.*?)'\necho "Publishing""", script, re.DOTALL)
     assert match, "restore publisher program not found"
@@ -626,6 +632,20 @@ def _run_restore_publisher(tmp_path: Path, *, fail_after_first_move: bool = Fals
     source = source.replace('target = "/restore"', f"target = {str(target)!r}")
     source = source.replace("os.chown(current, 10001, 10001)", "os.chown(current, os.getuid(), os.getgid())")
     source = source.replace("os.chown(path, 10001, 10001)", "os.chown(path, os.getuid(), os.getgid())")
+    if fail_during_copy:
+        source = source.replace(
+            "import os, shutil, tempfile",
+            """import os, shutil, tempfile
+_real_copy2 = shutil.copy2
+_copy_count = 0
+def _fail_second_copy(src, dst, *args, **kwargs):
+    global _copy_count
+    _copy_count += 1
+    if _copy_count == 2:
+        raise OSError("simulated staging copy interruption")
+    return _real_copy2(src, dst, *args, **kwargs)
+shutil.copy2 = _fail_second_copy""",
+        )
     if fail_after_first_move:
         source = source.replace(
             "import os, shutil, tempfile",
@@ -639,6 +659,26 @@ def _fail_second_replace(src, dst):
         raise OSError("simulated publication interruption")
     return _real_replace(src, dst)
 os.replace = _fail_second_replace""",
+        )
+    if fail_rollback:
+        source = source.replace(
+            "import os, shutil, tempfile",
+            """import os, shutil, tempfile
+_real_replace = os.replace
+_real_unlink = os.unlink
+_replace_count = 0
+def _fail_second_replace(src, dst):
+    global _replace_count
+    _replace_count += 1
+    if _replace_count == 2:
+        raise OSError("simulated publication interruption")
+    return _real_replace(src, dst)
+def _fail_rollback_unlink(path, *args, **kwargs):
+    if os.path.basename(path) == "settings.json" and os.path.dirname(path) == target:
+        raise OSError("simulated rollback cleanup failure")
+    return _real_unlink(path, *args, **kwargs)
+os.replace = _fail_second_replace
+os.unlink = _fail_rollback_unlink""",
         )
     result = subprocess.run(
         [sys.executable, "-c", source],
@@ -664,3 +704,24 @@ def test_restore_publisher_rolls_back_entries_when_publication_is_interrupted(tm
     assert result.returncode != 0
     assert "simulated publication interruption" in result.stderr
     assert list(target.iterdir()) == []
+
+
+
+def test_restore_publisher_removes_partial_temporary_copy_on_copy_failure(tmp_path):
+    result, target = _run_restore_publisher(tmp_path, fail_during_copy=True)
+
+    assert result.returncode != 0
+    assert "simulated staging copy interruption" in result.stderr
+    assert list(target.iterdir()) == []
+
+
+def test_restore_publisher_reports_rollback_failure_and_leaves_target_for_discard(tmp_path):
+    result, target = _run_restore_publisher(
+        tmp_path, fail_after_first_move=True, fail_rollback=True
+    )
+
+    assert result.returncode != 0
+    assert "simulated publication interruption" in result.stderr
+    assert "simulated rollback cleanup failure" in result.stderr
+    assert (target / "settings.json").exists()
+    assert not list(target.glob(".noscape-restore-*"))
