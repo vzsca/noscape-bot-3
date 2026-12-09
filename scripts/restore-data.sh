@@ -40,7 +40,7 @@ fi
 python_check='import os, sys
 sys.exit(0 if not os.listdir("/restore") else 1)'
 docker run --rm --network none --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --volume "$volume:/restore" \
+  --security-opt no-new-privileges --volume "$volume:/restore:ro" \
   python:3.13-alpine python -c "$python_check" || {
     echo "Target volume must be empty. No files were restored." >&2
     exit 1
