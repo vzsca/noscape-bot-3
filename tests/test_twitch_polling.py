@@ -308,6 +308,7 @@ def test_persisted_live_state_prevents_duplicate_after_restart(monkeypatch):
 
     for _ in range(2):
         cog = make_loop_cog(FakeSession(live={"streamer": True}))
+        cog._send_announcement = AsyncMock(side_effect=send)
         asyncio.run(TwitchCog.twitch_task.coro(cog))
 
     assert sends == [1]
