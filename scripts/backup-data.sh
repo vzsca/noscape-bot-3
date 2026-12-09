@@ -41,10 +41,21 @@ umask 077
 temp_dir="$(mktemp -d "${output}.tmp.XXXXXX")"
 temp_output="$temp_dir/backup.tar.gz.age"
 cleanup() {
-  rm -rf "$temp_dir"
-  if [[ "$was_running" == "true" ]]; then
-    docker compose start bot >/dev/null
+  local status=$?
+  trap - EXIT
+
+  if ! rm -rf -- "$temp_dir"; then
+    echo "Warning: could not remove backup temporary directory: $temp_dir" >&2
+    if [[ "$status" -eq 0 ]]; then status=1; fi
   fi
+
+  # Always attempt to restore the service state, even if temp cleanup failed.
+  if [[ "$was_running" == "true" ]] && ! docker compose start bot >/dev/null; then
+    echo "Warning: backup finished but the bot could not be restarted." >&2
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+  fi
+
+  exit "$status"
 }
 trap cleanup EXIT
 
