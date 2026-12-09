@@ -58,6 +58,7 @@ class FakeSession:
 
 def make_cog():
     cog = TwitchCog.__new__(TwitchCog)
+    cog.bot = SimpleNamespace()
     cog._tokens = {}
     cog._stream_cache = {}
     cog._backoff_until = {}
