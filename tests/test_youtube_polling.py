@@ -1,0 +1,151 @@
+"""Concurrency, deduplication and resilience of YouTube polling."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from cogs import youtube as youtube_module
+from cogs.youtube import YouTubeCog
+
+
+def make_cog():
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._channel_cache = {}
+    cog._latest_cache = {}
+    cog._backoff_until = {}
+    cog._session = SimpleNamespace(closed=False)
+    return cog
+
+
+def row(announcement_id, **extra):
+    announcement = {
+        "id": announcement_id,
+        "guild_id": 7,
+        "type": "youtube",
+        "channel_id": 9,
+        "source_url": "https://www.youtube.com/@creator",
+        "message": "{title}",
+        "last_video_id": None,
+    }
+    announcement.update(extra)
+    return announcement
+
+
+def run_poll(monkeypatch, cog, announcements):
+    saved = {}
+    monkeypatch.setattr(
+        youtube_module.store,
+        "load",
+        lambda: {"announcements": [dict(item) for item in announcements]},
+    )
+
+    def transaction(mutator):
+        data = {"announcements": [dict(item) for item in announcements]}
+        mutator(data)
+        saved["data"] = data
+        return True, None
+
+    monkeypatch.setattr(youtube_module.store, "transaction", transaction)
+    monkeypatch.setattr(
+        youtube_module.integration_config,
+        "get_youtube_api_key",
+        lambda guild_id: "api-key-123",
+    )
+    asyncio.run(YouTubeCog.youtube_task.coro(cog))
+    return saved.get("data")
+
+
+def test_same_source_is_resolved_and_fetched_once(monkeypatch):
+    cog = make_cog()
+    cog._resolve_channel_id = AsyncMock(return_value="UC1")
+    cog._get_latest_video = AsyncMock(
+        return_value={
+            "video_id": "new",
+            "title": "Title",
+            "channel": "Creator",
+            "url": "https://youtu.be/new",
+        }
+    )
+    data = run_poll(monkeypatch, cog, [row(1), row(2), row(3)])
+    cog._resolve_channel_id.assert_awaited_once()
+    cog._get_latest_video.assert_awaited_once()
+    assert all(item["youtube_channel_id"] == "UC1" for item in data["announcements"])
+    assert all(item["last_video_id"] == "new" for item in data["announcements"])
+
+
+def test_latest_video_lookups_are_concurrent_and_bounded(monkeypatch):
+    cog = make_cog()
+    state = {"active": 0, "peak": 0}
+
+    async def slow_video(session, api_key, channel_id):
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        await asyncio.sleep(0.01)
+        state["active"] -= 1
+        return {
+            "video_id": channel_id,
+            "title": "Title",
+            "channel": "Creator",
+            "url": "https://youtu.be/new",
+        }
+
+    cog._get_latest_video = slow_video
+    rows = [row(i, youtube_channel_id=f"UC{i}") for i in range(12)]
+    run_poll(monkeypatch, cog, rows)
+    assert 1 < state["peak"] <= youtube_module.MAX_CONCURRENT_API_CALLS
+
+
+def test_one_channel_failure_does_not_block_other_channels(monkeypatch):
+    cog = make_cog()
+
+    async def fetch_video(session, api_key, channel_id):
+        if channel_id == "UC1":
+            raise RuntimeError("temporary API failure")
+        return {
+            "video_id": "new",
+            "title": "Title",
+            "channel": "Creator",
+            "url": "https://youtu.be/new",
+        }
+
+    cog._get_latest_video = fetch_video
+    data = run_poll(
+        monkeypatch,
+        cog,
+        [row(1, youtube_channel_id="UC1"), row(2, youtube_channel_id="UC2")],
+    )
+    by_id = {item["id"]: item for item in data["announcements"]}
+    assert by_id[1]["last_video_id"] is None
+    assert by_id[2]["last_video_id"] == "new"
+
+
+def test_channel_resolution_cancellation_is_propagated(monkeypatch):
+    cog = make_cog()
+    cog._resolve_channel_id = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(youtube_module.store, "load", lambda: {"announcements": [row(1)]})
+    monkeypatch.setattr(
+        youtube_module.integration_config,
+        "get_youtube_api_key",
+        lambda guild_id: "api-key-123",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(cog._poll_youtube_announcements())
+
+
+def test_latest_video_cancellation_is_propagated(monkeypatch):
+    cog = make_cog()
+    cog._get_latest_video = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(
+        youtube_module.store,
+        "load",
+        lambda: {"announcements": [row(1, youtube_channel_id="UC1")]},
+    )
+    monkeypatch.setattr(
+        youtube_module.integration_config,
+        "get_youtube_api_key",
+        lambda guild_id: "api-key-123",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(cog._poll_youtube_announcements())

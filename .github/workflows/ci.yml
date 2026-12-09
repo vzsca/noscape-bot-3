@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, "noscape/**"]
+    branches: [main, "noscape/**", "perf/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "noscape/**"]
 
 permissions:
   contents: read
