@@ -689,6 +689,7 @@ def test_restore_reports_plaintext_staging_volume_cleanup_failure(tmp_path):
         """#!/usr/bin/env bash
 if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
   echo "$STAGING_ID"
+  exit 0
 elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
   exit 23
 else
@@ -735,6 +736,7 @@ def test_restore_cleanup_preserves_original_failure_status(tmp_path):
         """#!/usr/bin/env bash
 if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
   echo "$STAGING_ID"
+  exit 0
 elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
   exit 23
 fi
