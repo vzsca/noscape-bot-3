@@ -493,10 +493,12 @@ printf 'ciphertext'
     assert result.returncode == 0, result.stderr
     calls = call_log.read_text(encoding="utf-8")
     run_calls = [line for line in calls.splitlines() if line.startswith("run --rm")]
-    assert len(run_calls) == 3  # target emptiness, staged extraction, target publication
+    assert len(run_calls) == 4  # preflight, staged extraction, final emptiness check, publication
+    assert "target-volume:/restore:ro" in run_calls[0]
     assert "noscape-restore-" in run_calls[1]
-    assert "noscape-restore-" in run_calls[2]
-    assert "target-volume:/restore" in run_calls[2]
+    assert "target-volume:/restore:ro" in run_calls[2]
+    assert "noscape-restore-" in run_calls[3]
+    assert "target-volume:/restore" in run_calls[3]
     assert "volume rm noscape-restore-" in calls
 
 

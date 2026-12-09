@@ -112,6 +112,20 @@ age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup" | \
     --security-opt no-new-privileges --volume "$staging_volume:/restore" \
     python:3.13-alpine python -c "$restore_archive"
 
+# Re-check attachment and emptiness immediately before publishing. The earlier
+# preflight can be separated from publication by a lengthy decrypt/extract.
+attached_containers="$(docker ps --all --quiet --filter "volume=$volume")"
+if [[ -n "$attached_containers" ]]; then
+  echo "Refusing to publish: target volume became attached to a container." >&2
+  exit 1
+fi
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --volume "$volume:/restore:ro" \
+  python:3.13-alpine python -c "$python_check" || {
+    echo "Target volume is no longer empty. No files were published." >&2
+    exit 1
+  }
+
 copy_archive='import os, shutil
 source = "/staging"
 target = "/restore"
