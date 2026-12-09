@@ -546,6 +546,9 @@ printf 'ciphertext'
     assert "noscape-restore-" in run_calls[2]
     assert "target-volume:/restore" in run_calls[2]
     assert "if os.listdir(target):" in restore_script
+    assert "temporary = tempfile.mkdtemp(prefix=\".noscape-restore-\", dir=target)" in restore_script
+    assert "for name in reversed(published):" in restore_script
+    assert "shutil.rmtree(temporary, ignore_errors=False)" in restore_script
     assert "volume rm noscape-restore-" in calls
 
 
