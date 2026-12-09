@@ -98,7 +98,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                         logger.warning("YouTube API limit/error HTTP %s; backing off.", response.status)
                     return None, response.status
                 return await response.json(), 200
-        except (aiohttp.ClientError, ValueError):
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             logger.exception("YouTube API request failed.")
             return None, None
 
@@ -338,7 +338,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                         count += 1
                 return count
 
-            saved, _ = store.transaction(apply_updates)
+            saved, _ = await asyncio.to_thread(store.transaction, apply_updates)
             if not saved:
                 logger.error("Could not persist YouTube announcement state updates.")
 
