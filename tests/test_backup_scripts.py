@@ -181,6 +181,21 @@ def test_restore_archive_rejects_duplicate_normalized_paths(tmp_path):
     assert b"duplicate archive paths" in result.stderr
 
 
+def test_restore_archive_rejects_paths_colliding_after_absolute_path_filtering(tmp_path):
+    relative = tarfile.TarInfo("settings.json")
+    relative_payload = b"first"
+    relative.size = len(relative_payload)
+    absolute = tarfile.TarInfo("/settings.json")
+    absolute_payload = b"second"
+    absolute.size = len(absolute_payload)
+    result, _ = _run_restore_archive(
+        tmp_path, [(relative, relative_payload), (absolute, absolute_payload)]
+    )
+
+    assert result.returncode != 0
+    assert b"duplicate archive paths" in result.stderr
+
+
 def test_restore_archive_enforces_per_file_and_total_size_limits(tmp_path):
     payload = b"x" * 17
     info = tarfile.TarInfo("large.json")
