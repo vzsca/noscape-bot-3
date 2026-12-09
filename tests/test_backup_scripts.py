@@ -13,6 +13,7 @@ def test_backup_script_encrypts_directly_and_restarts_running_bot():
 
     assert 'age --recipient "$AGE_RECIPIENT"' in script
     assert '--volume "$volume:/data:ro"' in script
+    assert '--cap-drop ALL --user 10001:10001' in script
     assert 'docker compose stop bot' in script
     assert 'docker compose start bot' in script
     assert 'trap cleanup EXIT' in script
