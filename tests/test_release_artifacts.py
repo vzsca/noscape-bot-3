@@ -11,7 +11,7 @@ def test_noscape_manifest_has_consistent_release_identity():
     manifest = json.loads((ROOT / "noscape-manifest.json").read_text(encoding="utf-8"))
     version = manifest["version"]
 
-    assert re.fullmatch(r"0|[1-9]\\d*\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)", version)
+    assert re.fullmatch(r"(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)", version)
     assert manifest["manifest_version"] == 1
     assert manifest["bot_id"] == "noscape-bot-3"
     assert manifest["release_repository"] == "vzsca/noscape-bot-3"
