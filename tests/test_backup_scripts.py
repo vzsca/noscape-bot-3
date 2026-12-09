@@ -614,8 +614,6 @@ def _run_restore_publisher(tmp_path: Path, *, fail_after_first_move: bool = Fals
     start = script.index("copy_archive='") + len("copy_archive='")
     end = script.index("'\necho \"Publishing\"", start)
     source = script[start:end]
-    assert match, "restore publisher program not found"
-    source = match.group(1)
     staging = tmp_path / "staging"
     target = tmp_path / "target"
     staging.mkdir()
