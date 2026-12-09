@@ -710,7 +710,7 @@ fi
             "-c",
             'staging_id="run-owner"; staging_volume="noscape-restore-test"; '
             + cleanup
-            + '; exit 0',
+            + '; cleanup; exit 0',
         ],
         env=env,
         capture_output=True,
