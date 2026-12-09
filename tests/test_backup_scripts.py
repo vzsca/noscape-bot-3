@@ -20,16 +20,24 @@ def test_backup_script_encrypts_directly_and_restarts_running_bot():
     assert 'temp_output=' in script
 
 
-def test_restore_script_requires_new_empty_volume_and_safe_regular_files():
+def test_restore_script_validates_once_in_staging_before_publishing():
     script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
 
     assert 'AGE_IDENTITY_FILE' in script
+    assert '[[ ! -f "$AGE_IDENTITY_FILE" || -L "$AGE_IDENTITY_FILE" ]]' in script
+    assert '[[ ! -f "$backup" || -L "$backup" ]]' in script
     assert 'docker volume inspect "$volume"' in script
     assert 'not os.listdir("/restore")' in script
-    assert 'tarfile.data_filter' in script
+    assert 'tarfile.data_filter(member, root)' in script
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
     assert 'Refusing to restore into the volume currently mounted by the bot.' in script
+    assert 'docker volume create "$staging_volume"' in script
+    assert 'trap cleanup EXIT' in script
+    assert '--volume "$staging_volume:/restore"' in script
+    assert '--volume "$staging_volume:/staging:ro"' in script
+    assert 'shutil.copytree(source, target, dirs_exist_ok=True' in script
+    assert script.count('age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup"') == 1
 
 
 
