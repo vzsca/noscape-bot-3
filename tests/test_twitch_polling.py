@@ -355,6 +355,7 @@ def test_failed_discord_announcement_does_not_mark_stream_as_live(monkeypatch):
     assert "discord_message_id" not in saved["announcements"][0]
 
 
+
 def test_failed_twitch_message_edit_does_not_advance_last_metadata(monkeypatch):
     rows = [
         announcement(
@@ -365,29 +366,29 @@ def test_failed_twitch_message_edit_does_not_advance_last_metadata(monkeypatch):
             message="{streamer}: {title} ({game})",
         )
     ]
-    cog, saved = run_poll(monkeypatch, rows, FakeSession(live={"streamer": True}))
-    cog._update_announcement_message = AsyncMock(return_value=False)
-
-    # Re-run with changed metadata; a failed Discord edit must leave the
-    # persisted metadata unchanged so a later poll can retry the edit.
+    use_credentials(monkeypatch)
     session = FakeSession(live={"streamer": True})
     session.get = lambda url, headers=None, params=None: FakeResponse(
         200, {"data": [{"user_login": "streamer", "title": "new title", "game_name": "new game"}]}
     )
-    cog._stream_cache = {}
-    cog._get_session = AsyncMock(return_value=session)
+    cog = make_loop_cog(session)
     cog._update_announcement_message = AsyncMock(return_value=False)
     monkeypatch.setattr(
         twitch_module.store,
         "load",
         lambda: {"announcements": [dict(rows[0])]},
     )
-    monkeypatch.setattr(
-        twitch_module.store,
-        "transaction",
-        lambda mutator: (True, mutator({"announcements": [dict(rows[0])]})),
-    )
+    saved = {}
 
+    def transaction(mutator):
+        data = {"announcements": [dict(rows[0])]}
+        mutator(data)
+        saved["item"] = data["announcements"][0]
+        return True, None
+
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
     asyncio.run(TwitchCog.twitch_task.coro(cog))
-    assert saved["announcements"][0]["last_title"] == "old title"
+
     cog._update_announcement_message.assert_awaited_once()
+    assert saved["item"]["last_title"] == "old title"
+    assert saved["item"]["last_game"] == "old game"
