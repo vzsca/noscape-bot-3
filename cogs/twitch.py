@@ -269,6 +269,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
             return
 
         session = await self._get_session()
+        if not hasattr(self, "_pending_state_updates"):
+            self._pending_state_updates = {}
         updates = {key: dict(value) for key, value in self._pending_state_updates.items()}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
