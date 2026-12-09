@@ -277,6 +277,12 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
         session = await self._get_session()
         updates = {}
+        expected_identity = {
+            (int(item["guild_id"]), item.get("id")): (
+                item.get("type"), item.get("source_url"), item.get("channel_id")
+            )
+            for item in announcements
+        }
         channel_checks = {}
 
         # First resolve each announcement to an API key + channel ID. This keeps
@@ -333,7 +339,9 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                 for item in current["announcements"]:
                     key = (item.get("guild_id"), item.get("id"))
                     fields = updates.get(key)
-                    if fields:
+                    if fields and (
+                        item.get("type"), item.get("source_url"), item.get("channel_id")
+                    ) == expected_identity.get(key):
                         item.update(fields)
                         count += 1
                 return count
