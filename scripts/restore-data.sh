@@ -97,17 +97,19 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
             raise SystemExit("Backup contains too many archive entries.")
         if not (member.isdir() or member.isreg()):
             raise SystemExit("Backup contains a link or special file; refusing restore.")
-        normalized = os.path.normpath(member.name)
+        safe_member = tarfile.data_filter(member, root)
+        # Normalize after filtering: data_filter may strip a leading slash,
+        # so distinct archive names can otherwise resolve to the same target.
+        normalized = os.path.normpath(safe_member.name)
         if normalized in seen_paths:
             raise SystemExit("Backup contains duplicate archive paths.")
         seen_paths.add(normalized)
-        if member.isreg():
-            if member.size < 0 or member.size > max_file_bytes:
+        if safe_member.isreg():
+            if safe_member.size < 0 or safe_member.size > max_file_bytes:
                 raise SystemExit("Backup contains a file exceeding the restore size limit.")
-            total_bytes += member.size
+            total_bytes += safe_member.size
             if total_bytes > max_total_bytes:
                 raise SystemExit("Backup exceeds the total restore size limit.")
-        safe_member = tarfile.data_filter(member, root)
         archive.extract(safe_member, path=root, filter="data")
 if count == 0:
     raise SystemExit("Backup archive is empty.")
