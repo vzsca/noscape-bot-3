@@ -28,14 +28,26 @@ intents.message_content = True
 bot = commands.Bot(command_prefix=os.getenv("BOT_PREFIX", "n!").strip() or "n!", intents=intents, help_command=None)
 
 
+class NoscapeBot(commands.Bot):
+    async def setup_hook(self):
+        await super().setup_hook()
+        try:
+            synced = await self.tree.sync()
+            logger.info("Synced %d application command(s).", len(synced))
+        except discord.HTTPException:
+            logger.exception("Could not sync application commands.")
+
+
+bot = NoscapeBot(
+    command_prefix=os.getenv("BOT_PREFIX", "n!").strip() or "n!",
+    intents=intents,
+    help_command=None,
+)
+
+
 @bot.event
 async def on_ready():
     logger.info("Logged in as %s (ID: %s)", bot.user, bot.user.id if bot.user else "unknown")
-    try:
-        synced = await bot.tree.sync()
-        logger.info("Synced %d application command(s).", len(synced))
-    except discord.HTTPException:
-        logger.exception("Could not sync application commands.")
 
 
 async def main():
