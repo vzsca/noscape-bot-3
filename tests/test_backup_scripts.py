@@ -607,3 +607,60 @@ exit 3
     assert "volume create --label" in calls
     assert "volume rm" not in calls
     assert " run " not in f" {calls} "
+
+
+def _run_restore_publisher(tmp_path: Path, *, fail_after_first_move: bool = False):
+    script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
+    match = re.search(r"""copy_archive='(.*?)'\\necho "Publishing""", script, re.DOTALL)
+    assert match, "restore publisher program not found"
+    source = match.group(1)
+    staging = tmp_path / "staging"
+    target = tmp_path / "target"
+    staging.mkdir()
+    target.mkdir()
+    (staging / "settings.json").write_text('{"ok": true}', encoding="utf-8")
+    nested = staging / "nested"
+    nested.mkdir()
+    (nested / "state.json").write_text('{"state": 1}', encoding="utf-8")
+    source = source.replace('source = "/staging"', f"source = {str(staging)!r}")
+    source = source.replace('target = "/restore"', f"target = {str(target)!r}")
+    source = source.replace("os.chown(current, 10001, 10001)", "os.chown(current, os.getuid(), os.getgid())")
+    source = source.replace("os.chown(path, 10001, 10001)", "os.chown(path, os.getuid(), os.getgid())")
+    if fail_after_first_move:
+        source = source.replace(
+            "import os, shutil, tempfile",
+            """import os, shutil, tempfile
+_real_replace = os.replace
+_replace_count = 0
+def _fail_second_replace(src, dst):
+    global _replace_count
+    _replace_count += 1
+    if _replace_count == 2:
+        raise OSError("simulated publication interruption")
+    return _real_replace(src, dst)
+os.replace = _fail_second_replace""",
+        )
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result, target
+
+
+def test_restore_publisher_copies_complete_tree_and_removes_temporary_directory(tmp_path):
+    result, target = _run_restore_publisher(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert (target / "settings.json").read_text(encoding="utf-8") == '{"ok": true}'
+    assert (target / "nested" / "state.json").read_text(encoding="utf-8") == '{"state": 1}'
+    assert sorted(path.name for path in target.iterdir()) == ["nested", "settings.json"]
+
+
+def test_restore_publisher_rolls_back_entries_when_publication_is_interrupted(tmp_path):
+    result, target = _run_restore_publisher(tmp_path, fail_after_first_move=True)
+
+    assert result.returncode != 0
+    assert "simulated publication interruption" in result.stderr
+    assert list(target.iterdir()) == []
