@@ -33,9 +33,11 @@ class FakeSession:
         self.live = live or {}
         self.status = status
         self.get_calls = []
+        self.post_calls = 0
 
     def post(self, url, params=None):
-        return FakeResponse(200, {"access_token": "token", "expires_in": 3600})
+        self.post_calls += 1
+        return FakeResponse(200, {"access_token": f"token-{self.post_calls}", "expires_in": 3600})
 
     def get(self, url, headers=None, params=None):
         self.get_calls.append(params)
@@ -325,3 +327,19 @@ def test_unauthorized_token_response_is_not_cached(monkeypatch):
 
     assert result == {}
     assert cog._stream_cache == {}
+
+
+
+def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+    session = FakeSession(status=401, live={"streamer": True})
+
+    assert asyncio.run(cog._get_streams(session, 1, ["streamer"])) == {}
+    assert len(cog._tokens) == 0
+
+    session.status = 200
+    result = asyncio.run(cog._get_streams(session, 1, ["streamer"]))
+
+    assert session.post_calls == 2
+    assert result["streamer"]["streamer"] == "streamer"

@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import aiohttp
 import discord
 
 from cogs.youtube import YouTubeCog
@@ -290,3 +291,71 @@ def test_failed_discord_send_does_not_advance_last_video_id(monkeypatch):
 
     cog._send_announcement.assert_awaited_once()
     assert persisted[0]["last_video_id"] == "previous"
+
+
+
+class _ApiResponse:
+    def __init__(self, status, payload=None):
+        self.status = status
+        self.payload = payload or {}
+
+    async def json(self):
+        return self.payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _ApiSession:
+    def __init__(self, status=200, payload=None, error=None):
+        self.status = status
+        self.payload = payload or {}
+        self.error = error
+        self.calls = 0
+
+    def get(self, url, params=None):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return _ApiResponse(self.status, self.payload)
+
+
+def test_youtube_rate_limit_sets_backoff_and_skips_followup_requests():
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._backoff_until = {}
+    session = _ApiSession(status=429)
+
+    first = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
+    second = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
+
+    assert first == (None, 429)
+    assert second == (None, 429)
+    assert session.calls == 1
+    assert cog._backoff_until["API_KEY"] > 0
+
+
+def test_youtube_quota_forbidden_response_uses_same_backoff():
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._backoff_until = {}
+    session = _ApiSession(status=403)
+
+    result = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/search", {}))
+
+    assert result == (None, 403)
+    assert cog._backoff_until["API_KEY"] > 0
+    assert session.calls == 1
+
+
+def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._backoff_until = {}
+    session = _ApiSession(error=aiohttp.ClientConnectionError("temporary network failure"))
+
+    result = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
+
+    assert result == (None, None)
+    assert "API_KEY" not in cog._backoff_until
+    assert session.calls == 1
