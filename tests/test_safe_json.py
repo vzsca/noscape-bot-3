@@ -46,3 +46,16 @@ def test_load_rejects_non_regular_file(tmp_path):
 
     with pytest.raises(JsonStoreError, match="non-regular"):
         load_object(directory, {})
+
+
+
+def test_failed_atomic_write_preserves_previous_file_and_cleans_temp(tmp_path):
+    path = tmp_path / "store.json"
+    original = '{"stable": true}\n'
+    path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(JsonStoreError):
+        atomic_write(path, {"not_serializable": object()})
+
+    assert path.read_text(encoding="utf-8") == original
+    assert list(tmp_path.glob(".store.json.*.tmp")) == []
