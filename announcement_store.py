@@ -20,13 +20,31 @@ def _normalize(data: object) -> dict:
     if not isinstance(announcements, list):
         raise JsonStoreError(f"Invalid announcements structure in {CONFIG_FILE}")
     clean = []
-    for item in announcements:
+    seen_ids = set()
+    for index, item in enumerate(announcements):
         if not isinstance(item, dict):
-            continue
-        if not isinstance(item.get("guild_id"), int) or item["guild_id"] <= 0:
-            continue
-        if not isinstance(item.get("id"), int) or item["id"] < 1:
-            continue
+            raise JsonStoreError(
+                f"Invalid announcement entry at index {index} in {CONFIG_FILE}"
+            )
+        guild_id = item.get("guild_id")
+        announcement_id = item.get("id")
+        if (
+            isinstance(guild_id, bool)
+            or not isinstance(guild_id, int)
+            or guild_id <= 0
+            or isinstance(announcement_id, bool)
+            or not isinstance(announcement_id, int)
+            or announcement_id < 1
+        ):
+            raise JsonStoreError(
+                f"Invalid guild or announcement ID at index {index} in {CONFIG_FILE}"
+            )
+        identity = (guild_id, announcement_id)
+        if identity in seen_ids:
+            raise JsonStoreError(
+                f"Duplicate announcement ID {announcement_id} for guild {guild_id} in {CONFIG_FILE}"
+            )
+        seen_ids.add(identity)
         clean.append(item)
     return {"announcements": clean}
 
