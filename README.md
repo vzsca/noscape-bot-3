@@ -62,7 +62,7 @@ The container runs as UID/GID `10001:10001` and writes its state under `/data`. 
 
 The `/data` directory contains announcement state and API credentials. Credentials are plaintext JSON, so backups must be treated as secrets: restrict who can read them, store them in a protected location, and never commit them to Git.
 
-For a consistent backup, stop the bot container before copying the complete contents of `/data`, then start it again. To restore, stop the container, restore the complete data directory, ensure the container user can access it, and restart the bot. Keep a separate copy of the previous data until the restored instance has been checked. Do not edit the JSON files while the bot is running.
+Use the encrypted backup and restore scripts in [the operations runbook](docs/OPERATIONS.md) rather than copying the live data directory manually. The backup script stops the bot for a consistent snapshot, encrypts the archive directly with `age`, and refuses to overwrite an existing backup. The restore script validates the archive in an isolated staging volume and restores only into a separate empty named volume; it never replaces the active volume automatically. Keep the original volume untouched until the restored instance has been inspected and validated. Backups contain plaintext API credentials before encryption and must be treated as secrets. Do not edit the JSON files while the bot is running.
 
 ## Announcement templates
 
