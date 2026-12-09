@@ -55,7 +55,7 @@ def test_twitch_announcement_message_is_edited_when_title_changes():
     assert message.edit.await_args.kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
 
 
-def test_twitch_announcement_allows_template_mentions():
+def test_twitch_announcement_suppresses_mentions_from_external_data():
     sent_message = object()
     channel = SimpleNamespace(
         guild=SimpleNamespace(id=123),
