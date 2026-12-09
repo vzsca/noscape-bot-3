@@ -1,0 +1,20 @@
+services:
+  bot:
+    image: ghcr.io/vzsca/noscape-bot-3:0.1.0
+    container_name: noscape-bot-3
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?Set DISCORD_TOKEN in .env}
+      BOT_PREFIX: ${BOT_PREFIX:-n!}
+      NOSCAPE_DATA_DIR: /data
+    volumes:
+      - noscape_bot_3_data:/data
+
+volumes:
+  noscape_bot_3_data:

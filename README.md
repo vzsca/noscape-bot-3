@@ -37,9 +37,24 @@ cp .env.example .env
 python main.py
 ```
 
-## Docker / Noscape
+## Docker deployment
 
-The image runs as UID/GID 10001 and persists data in `/data`. Noscape Launcher installs the image from GHCR using the repository's manifest. See `noscape-manifest.json`.
+The image runs as UID/GID 10001 and persists data in `/data`. For a standalone deployment:
+
+1. Copy `.env.example` to `.env` and set `DISCORD_TOKEN`.
+2. Review `compose.yaml` and start the service:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs -f bot
+```
+
+The Compose service uses a persistent named volume, a read-only container filesystem, drops Linux capabilities, and prevents privilege escalation. Back up the `noscape_bot_3_data` volume securely; it contains plaintext API credentials.
+
+Noscape Launcher installs the image from GHCR using `noscape-manifest.json`. The manifest and Compose image version must be updated together for each release.
+
+See [the release checklist](docs/RELEASE-CHECKLIST.md) before publishing a version. Automated tests do not replace live Discord, Twitch and YouTube acceptance checks.
 
 ## Announcement templates
 
