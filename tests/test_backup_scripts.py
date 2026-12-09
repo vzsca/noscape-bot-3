@@ -165,6 +165,8 @@ set -eu
 printf '%s\\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == "compose" && "$2" == "ps" ]]; then
   echo fake-container
+elif [[ "$1" == "compose" && "$2" == "start" && "${FAIL_COMPOSE_START:-false}" == "true" ]]; then
+  exit 17
 elif [[ "$1" == "compose" && ( "$2" == "stop" || "$2" == "start" ) ]]; then
   exit 0
 elif [[ "$1" == "inspect" ]]; then
@@ -267,6 +269,30 @@ def test_backup_fails_if_docker_archive_stream_fails_even_when_age_sees_eof(tmp_
     assert not output.exists()
     calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
     assert "compose stop bot" in calls
+    assert "compose start bot" in calls
+    assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
+
+
+def test_backup_reports_restart_failure_after_cleaning_temporary_data(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+    env["FAIL_COMPOSE_START"] = "true"
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    # The encrypted backup is valid and published, but the operation must
+    # report failure because the previously running service stayed stopped.
+    assert result.returncode != 0
+    assert output.read_bytes() == b"encrypted-source-data"
+    assert "could not be restarted" in result.stderr
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
     assert "compose start bot" in calls
     assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
 
