@@ -83,8 +83,19 @@ def test_restore_archive_rejects_symlinks(tmp_path):
     assert b"link or special file" in result.stderr
 
 
-def test_restore_archive_rejects_absolute_and_parent_traversal_paths(tmp_path):
-    for name in ("/outside.json", "../outside.json", "nested/../../outside.json"):
+def test_restore_archive_sanitizes_absolute_paths_inside_restore_root(tmp_path):
+    payload = b"safe"
+    info = tarfile.TarInfo("/outside.json")
+    info.size = len(payload)
+    result, target = _run_restore_archive(tmp_path, [(info, payload)])
+
+    assert result.returncode == 0, result.stderr.decode()
+    assert (target / "outside.json").read_bytes() == payload
+    assert not (tmp_path / "outside.json").exists()
+
+
+def test_restore_archive_rejects_parent_traversal_paths(tmp_path):
+    for name in ("../outside.json", "nested/../../outside.json"):
         payload = b"blocked"
         info = tarfile.TarInfo(name)
         info.size = len(payload)
@@ -92,6 +103,7 @@ def test_restore_archive_rejects_absolute_and_parent_traversal_paths(tmp_path):
 
         assert result.returncode != 0, name
         assert not list(target.rglob("*")), name
+        assert not (tmp_path / "outside.json").exists()
 
 
 def test_restore_archive_rejects_hardlinks_and_special_files(tmp_path):
