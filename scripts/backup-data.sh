@@ -53,7 +53,7 @@ if [[ "$was_running" == "true" ]]; then
 fi
 
 echo "Creating encrypted backup of Docker volume '$volume'..."
-docker run --rm --network none --read-only --cap-drop ALL \
+docker run --rm --network none --read-only --cap-drop ALL --user 10001:10001 \
   --security-opt no-new-privileges \
   --volume "$volume:/data:ro" alpine:3.21 \
   tar -czf - -C /data . | age --recipient "$AGE_RECIPIENT" --output "$temp_output"
