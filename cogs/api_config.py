@@ -1,5 +1,7 @@
 """Guild API credential configuration commands."""
 
+import asyncio
+
 import discord
 from discord.ext import commands
 
@@ -34,7 +36,15 @@ class TwitchAPIView(discord.ui.Modal, title="Configure Twitch"):
         client_secret = str(self.client_secret.value).strip()
         if not client_id or not client_secret or "\x00" in client_id or "\x00" in client_secret:
             return await interaction.response.send_message("❌ Invalid Twitch credentials.", ephemeral=True)
-        api_credentials.set_credentials(self.guild_id, "twitch", {"client_id": client_id, "client_secret": client_secret})
+        try:
+            await asyncio.to_thread(
+                api_credentials.set_credentials,
+                self.guild_id,
+                "twitch",
+                {"client_id": client_id, "client_secret": client_secret},
+            )
+        except (OSError, ValueError, RuntimeError):
+            return await interaction.response.send_message("❌ Could not safely save Twitch credentials.", ephemeral=True)
         await interaction.response.send_message("✅ Twitch API configured for this server.", ephemeral=True)
 
 
@@ -52,7 +62,15 @@ class YouTubeAPIView(discord.ui.Modal, title="Configure YouTube"):
         key = str(self.api_key.value).strip()
         if not key or "\x00" in key:
             return await interaction.response.send_message("❌ Invalid YouTube API key.", ephemeral=True)
-        api_credentials.set_credentials(self.guild_id, "youtube", {"api_key": key})
+        try:
+            await asyncio.to_thread(
+                api_credentials.set_credentials,
+                self.guild_id,
+                "youtube",
+                {"api_key": key},
+            )
+        except (OSError, ValueError, RuntimeError):
+            return await interaction.response.send_message("❌ Could not safely save YouTube credentials.", ephemeral=True)
         await interaction.response.send_message("✅ YouTube API configured for this server.", ephemeral=True)
 
 
@@ -101,7 +119,10 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
             platform = "youtube"
         if platform not in {"twitch", "youtube"}:
             return await ctx.send("❌ Usage: `n!clear_api twitch` or `n!clear_api yt`.")
-        removed = api_credentials.remove(ctx.guild.id, platform)
+        try:
+            removed = await asyncio.to_thread(api_credentials.remove, ctx.guild.id, platform)
+        except (OSError, ValueError, RuntimeError):
+            return await ctx.send("❌ Could not safely update API credentials.")
         await ctx.send("🗑️ API configuration removed." if removed else "ℹ️ No API configuration found.")
 
 
