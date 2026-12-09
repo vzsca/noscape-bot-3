@@ -1,5 +1,6 @@
 """Guild-isolated announcement management."""
 
+import asyncio
 import logging
 from urllib.parse import urlparse
 
@@ -47,7 +48,8 @@ class AnnonceCog(commands.Cog, name="Announcements"):
         platform = self._detect_platform(source_url)
         if not platform:
             return await ctx.send("❌ Unsupported Twitch/YouTube URL.")
-        if not integration_config.is_configured(ctx.guild.id, platform):
+        configured = await asyncio.to_thread(integration_config.is_configured, ctx.guild.id, platform)
+        if not configured:
             return await ctx.send(
                 f"❌ No valid **{platform}** API is configured for this server. "
                 f"Use `n!set_api {'yt' if platform == 'youtube' else 'twitch'}` before creating the announcement."
@@ -89,7 +91,7 @@ class AnnonceCog(commands.Cog, name="Announcements"):
                 "last_video_id": None,
             })
 
-        saved, announcement = store.transaction(add_announcement)
+        saved, announcement = await asyncio.to_thread(store.transaction, add_announcement)
         if not saved or not announcement:
             return await ctx.send("❌ Failed to save the announcement.")
 
@@ -99,7 +101,8 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def annonces(self, ctx):
-        announcements = store.for_guild(store.load(), ctx.guild.id)
+        data = await asyncio.to_thread(store.load)
+        announcements = store.for_guild(data, ctx.guild.id)
         if not announcements:
             return await ctx.send("📭 No announcements are configured on this server.")
         embed = discord.Embed(title=f"📢 Announcements — {ctx.guild.name}", description=f"**{len(announcements)}** configured on this server.", color=discord.Color.purple())
@@ -113,7 +116,7 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def test_annonce(self, ctx, announcement_id: int):
-        data = store.load()
+        data = await asyncio.to_thread(store.load)
         announcement = store.find(data, ctx.guild.id, announcement_id)
         if not announcement:
             return await ctx.send(f"❌ Announcement `{announcement_id}` not found on this server.")
@@ -134,7 +137,7 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     async def delete_annonce(self, ctx, announcement_id: int):
         def remove_announcement(data):
             return store.remove(data, ctx.guild.id, announcement_id)
-        saved, removed = store.transaction(remove_announcement)
+        saved, removed = await asyncio.to_thread(store.transaction, remove_announcement)
         if not saved:
             return await ctx.send("❌ Failed to save the configuration.")
         if not removed:
