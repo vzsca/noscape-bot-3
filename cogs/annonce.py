@@ -96,7 +96,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
                 "last_video_id": None,
             })
 
-        saved, announcement = await asyncio.to_thread(store.transaction, add_announcement)
+        try:
+            saved, announcement = await asyncio.to_thread(store.transaction, add_announcement)
+        except JsonStoreError:
+            logger.exception("Could not create announcement for guild %s", ctx.guild.id)
+            return await ctx.send("❌ Unable to update the announcement configuration safely.")
         if not saved or not announcement:
             return await ctx.send("❌ Failed to save the announcement.")
 
