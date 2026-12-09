@@ -344,7 +344,10 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
     @tasks.loop(seconds=POLL_INTERVAL_SECONDS)
     async def youtube_task(self):
-        await self._poll_youtube_announcements()
+        try:
+            await self._poll_youtube_announcements()
+        except Exception:
+            logger.exception("Unexpected YouTube polling failure; the next cycle will retry.")
 
     @youtube_task.before_loop
     async def before_youtube_task(self):
