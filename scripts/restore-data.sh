@@ -28,13 +28,12 @@ if ! docker volume inspect "$volume" >/dev/null 2>&1; then
   exit 1
 fi
 
-container="$(docker compose ps --all --quiet bot | head -n 1)"
-if [[ -n "$container" ]]; then
-  attached="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$container")"
-  if [[ "$attached" == "$volume" ]]; then
-    echo "Refusing to restore into the volume currently mounted by the bot." >&2
-    exit 1
-  fi
+# Refuse volumes attached to any container, including stopped containers.
+# This avoids overwriting data used by another service or an old container.
+attached_containers="$(docker ps --all --quiet --filter "volume=$volume")"
+if [[ -n "$attached_containers" ]]; then
+  echo "Refusing to restore into a volume attached to a container." >&2
+  exit 1
 fi
 
 python_check='import os, sys
@@ -48,16 +47,28 @@ docker run --rm --network none --read-only --cap-drop ALL \
 
 # Validate and extract in one pass into a disposable volume. This avoids
 # validating one decryption of the backup and extracting a second one.
-staging_volume="noscape-restore-$-$(date +%s)"
-if docker volume inspect "$staging_volume" >/dev/null 2>&1; then
-  echo "Refusing to reuse an existing staging volume." >&2
+if [[ ! -r /proc/sys/kernel/random/uuid ]]; then
+  echo "A system UUID source is required to create an isolated staging volume." >&2
   exit 1
 fi
-docker volume create "$staging_volume" >/dev/null
+staging_id="$(tr -d '-' </proc/sys/kernel/random/uuid)"
+staging_volume="noscape-restore-$staging_id"
 cleanup() {
-  docker volume rm "$staging_volume" >/dev/null 2>&1 || true
+  # Only remove the staging volume if its ownership label matches this run.
+  # Docker volume create is idempotent for existing names, so never blindly
+  # delete a volume that may have appeared concurrently.
+  owner="$(docker volume inspect --format '{{ index .Labels "com.noscape.restore.owner" }}' "$staging_volume" 2>/dev/null || true)"
+  if [[ "$owner" == "$staging_id" ]]; then
+    docker volume rm "$staging_volume" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
+docker volume create --label "com.noscape.restore.owner=$staging_id" "$staging_volume" >/dev/null
+staging_owner="$(docker volume inspect --format '{{ index .Labels "com.noscape.restore.owner" }}' "$staging_volume")"
+if [[ "$staging_owner" != "$staging_id" ]]; then
+  echo "Staging volume name collision; refusing to use an unowned volume." >&2
+  exit 1
+fi
 
 restore_archive='import os, sys, tarfile
 root = "/restore"
