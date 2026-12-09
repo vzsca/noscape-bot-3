@@ -106,8 +106,12 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
     @commands.has_guild_permissions(administrator=True)
     async def api_status(self, ctx):
         guild_id = ctx.guild.id
-        twitch = bool(integration_config.get_twitch_credentials(guild_id))
-        youtube = bool(integration_config.get_youtube_api_key(guild_id))
+        twitch_credentials, youtube_key = await asyncio.gather(
+            asyncio.to_thread(integration_config.get_twitch_credentials, guild_id),
+            asyncio.to_thread(integration_config.get_youtube_api_key, guild_id),
+        )
+        twitch = bool(twitch_credentials)
+        youtube = bool(youtube_key)
         await ctx.send(f"🔑 API status — Twitch: {'🟢 configured' if twitch else '🔴 missing'} | YouTube: {'🟢 configured' if youtube else '🔴 missing'}")
 
     @commands.hybrid_command(name="clear_api", description="Remove the Twitch or YouTube API configuration for this server.")
