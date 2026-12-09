@@ -387,3 +387,60 @@ printf 'ciphertext'
     assert "noscape-restore-" in run_calls[2]
     assert "target-volume:/restore" in run_calls[2]
     assert "volume rm noscape-restore-" in calls
+
+
+
+def test_restore_staging_volume_collision_never_deletes_unowned_volume(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    call_log = tmp_path / "restore-calls.log"
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+set -eu
+printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
+  if [[ "$3" == "target-volume" ]]; then exit 0; fi
+  if [[ "$3" == "--format" ]]; then echo another-run-owner; exit 0; fi
+elif [[ "$1" == "ps" ]]; then
+  exit 0
+elif [[ "$1" == "run" ]]; then
+  exit 0
+elif [[ "$1" == "volume" && "$2" == "create" ]]; then
+  # Simulate Docker returning an already-existing volume name.
+  exit 0
+fi
+exit 3
+""",
+        encoding="utf-8",
+    )
+    age = bin_dir / "age"
+    age.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    docker.chmod(0o755)
+    age.chmod(0o755)
+    identity = tmp_path / "identity.txt"
+    identity.write_text("AGE-SECRET-KEY-TEST", encoding="utf-8")
+    backup = tmp_path / "backup.tar.gz.age"
+    backup.write_bytes(b"encrypted")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CALL_LOG": str(call_log),
+        "AGE_IDENTITY_FILE": str(identity),
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "restore-data.sh"), str(backup), "target-volume"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "Staging volume name collision" in result.stderr
+    calls = call_log.read_text(encoding="utf-8")
+    assert "volume create --label" in calls
+    assert "volume rm" not in calls
+    assert " run " not in f" {calls} "
