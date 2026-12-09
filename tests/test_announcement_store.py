@@ -61,3 +61,38 @@ def test_malformed_existing_store_fails_closed(monkeypatch, tmp_path):
         store.load()
 
     assert json.loads(config_file.read_text(encoding="utf-8")) == original
+
+
+
+def test_announcement_store_rejects_symlink_on_read(tmp_path, monkeypatch):
+    import pytest
+    from safe_json import JsonStoreError
+
+    target = tmp_path / "outside.json"
+    target.write_text('{"announcements": []}', encoding="utf-8")
+    config_file = tmp_path / "annonce_config.json"
+    try:
+        config_file.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are unavailable on this platform")
+    monkeypatch.setattr(store, "CONFIG_FILE", config_file)
+
+    with pytest.raises(JsonStoreError, match="symbolic link"):
+        store.load()
+
+
+def test_announcement_store_rejects_symlink_on_write(tmp_path, monkeypatch):
+    import pytest
+    from safe_json import JsonStoreError
+
+    target = tmp_path / "outside.json"
+    target.write_text('{"announcements": []}', encoding="utf-8")
+    config_file = tmp_path / "annonce_config.json"
+    try:
+        config_file.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are unavailable on this platform")
+    monkeypatch.setattr(store, "CONFIG_FILE", config_file)
+
+    assert not store.save({"announcements": []})
+    assert target.read_text(encoding="utf-8") == '{"announcements": []}'
