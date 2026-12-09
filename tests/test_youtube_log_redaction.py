@@ -45,7 +45,7 @@ def test_youtube_polling_does_not_log_exception_messages(monkeypatch, caplog, fa
     if failure_stage == "channel_resolution":
         cog._resolve_channel_id = AsyncMock(side_effect=failure)
     else:
-        cog._get_latest_video = AsyncMock(side_effect=failure)
+        cog._get_recent_videos = AsyncMock(side_effect=failure)
 
     with caplog.at_level(logging.WARNING, logger="noscape-bot-3"):
         asyncio.run(cog._poll_youtube_announcements())
