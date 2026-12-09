@@ -664,12 +664,12 @@ os.replace = _fail_second_replace""",
         source = source.replace(
             "os.replace = _fail_second_replace",
             """os.replace = _fail_second_replace
-_real_unlink = os.unlink
-def _fail_rollback_unlink(path, *args, **kwargs):
-    if os.path.basename(path) == "settings.json" and os.path.dirname(path) == target:
+_real_rmtree = shutil.rmtree
+def _fail_rollback_rmtree(path, *args, **kwargs):
+    if os.path.dirname(path) == target:
         raise OSError("simulated rollback cleanup failure")
-    return _real_unlink(path, *args, **kwargs)
-os.unlink = _fail_rollback_unlink""",
+    return _real_rmtree(path, *args, **kwargs)
+shutil.rmtree = _fail_rollback_rmtree""",
         )
     result = subprocess.run(
         [sys.executable, "-c", source],
@@ -714,5 +714,5 @@ def test_restore_publisher_reports_rollback_failure_and_leaves_target_for_discar
     assert result.returncode != 0
     assert "simulated publication interruption" in result.stderr
     assert "simulated rollback cleanup failure" in result.stderr
-    assert (target / "settings.json").exists()
+    assert len(list(target.iterdir())) == 1
     assert not list(target.glob(".noscape-restore-*"))
