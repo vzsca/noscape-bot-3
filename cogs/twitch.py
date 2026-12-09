@@ -244,6 +244,14 @@ class TwitchCog(commands.Cog, name="Twitch"):
 
     @tasks.loop(seconds=60)
     async def twitch_task(self):
+        try:
+            await self._poll_twitch()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Twitch polling cycle failed; retrying next interval.")
+
+    async def _poll_twitch(self):
         self._prune_caches()
         data = await asyncio.to_thread(store.load)
         announcements = [

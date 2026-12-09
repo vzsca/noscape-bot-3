@@ -30,6 +30,43 @@ def test_credentials_file_is_private_on_posix(tmp_path, monkeypatch):
     assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
 
 
+
+
+def test_reads_are_cached_until_the_file_changes(tmp_path, monkeypatch):
+    config_file = tmp_path / "api_credentials.json"
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+    api_credentials.set_credentials(1, "youtube", {"api_key": "first-key-1"})
+    reads = []
+    original = api_credentials._read_file
+    monkeypatch.setattr(api_credentials, "_read_file", lambda: reads.append(1) or original())
+    for _ in range(5):
+        assert api_credentials.get(1, "youtube")["api_key"] == "first-key-1"
+    assert len(reads) == 1
+    config_file.write_text('{"1": {"youtube": {"api_key": "second-key-2"}}}', encoding="utf-8")
+    assert api_credentials.get(1, "youtube")["api_key"] == "second-key-2"
+
+
+def test_returned_credentials_cannot_corrupt_the_cache(tmp_path, monkeypatch):
+    config_file = tmp_path / "api_credentials.json"
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+    api_credentials.set_credentials(1, "youtube", {"api_key": "original-key"})
+    api_credentials.get(1, "youtube")["api_key"] = "tampered"
+    assert api_credentials.get(1, "youtube")["api_key"] == "original-key"
+
+
+def test_set_and_remove_invalidate_the_cache(tmp_path, monkeypatch):
+    config_file = tmp_path / "api_credentials.json"
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+    api_credentials.set_credentials(1, "youtube", {"api_key": "key-number-1"})
+    assert api_credentials.get(1, "youtube")
+    api_credentials.set_credentials(1, "youtube", {"api_key": "key-number-2"})
+    assert api_credentials.get(1, "youtube")["api_key"] == "key-number-2"
+    assert api_credentials.remove(1, "youtube")
+    assert api_credentials.get(1, "youtube") is None
+
 def test_existing_credentials_file_permissions_are_restricted(tmp_path, monkeypatch):
     import os
     import stat
