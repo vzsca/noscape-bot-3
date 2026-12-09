@@ -62,8 +62,10 @@ cleanup() {
 
   # Docker volume create is idempotent, so remove only a volume carrying
   # this invocation's ownership label. Never delete a colliding volume.
-  owner="$(docker volume inspect --format '{{ index .Labels "com.noscape.restore.owner" }}' "$staging_volume" 2>/dev/null || true)"
-  if [[ "$owner" == "$staging_id" ]]; then
+  if ! owner="$(docker volume inspect --format '{{ index .Labels "com.noscape.restore.owner" }}' "$staging_volume" 2>/dev/null)"; then
+    echo "Warning: could not verify cleanup of the plaintext restore staging volume: $staging_volume" >&2
+    if [[ "$status" -eq 0 ]]; then status=1; fi
+  elif [[ "$owner" == "$staging_id" ]]; then
     if ! docker volume rm "$staging_volume" >/dev/null 2>&1; then
       echo "Warning: could not remove this run's plaintext restore staging volume: $staging_volume" >&2
       if [[ "$status" -eq 0 ]]; then status=1; fi
