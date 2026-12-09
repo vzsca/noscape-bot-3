@@ -285,7 +285,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         updates = {}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
-                item.get("type"), item.get("source_url"), item.get("channel_id")
+                item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
             )
             for item in announcements
         }
@@ -371,7 +371,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                     key = (item.get("guild_id"), item.get("id"))
                     fields = updates.get(key)
                     if fields and (
-                        item.get("type"), item.get("source_url"), item.get("channel_id")
+                        item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
                     ) == expected_identity.get(key):
                         item.update(fields)
                         count += 1

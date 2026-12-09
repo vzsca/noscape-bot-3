@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import integration_config
 from cogs import twitch as twitch_module
@@ -343,3 +343,88 @@ def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatc
 
     assert session.post_calls == 2
     assert result["streamer"]["streamer"] == "streamer"
+
+def test_stale_poll_does_not_persist_state_after_message_template_edit(monkeypatch):
+    rows = [announcement(was_live=False, message="Old: {streamer}")]
+    cog, saved = run_poll(
+        monkeypatch,
+        rows,
+        FakeSession(live={"streamer": True}),
+        replacement={"message": "New: {streamer}"},
+    )
+
+    cog._send_announcement.assert_awaited_once()
+    item = saved["announcements"][0]
+    assert item["message"] == "New: {streamer}"
+    assert item["was_live"] is False
+    assert "discord_message_id" not in item
+
+
+def test_failed_discord_announcement_does_not_mark_stream_as_live(monkeypatch):
+    use_credentials(monkeypatch)
+    session = FakeSession(live={"streamer": True})
+    cog = make_loop_cog(session)
+    cog._send_announcement = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [announcement(was_live=False)]},
+    )
+    transaction = Mock()
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    cog._send_announcement.assert_awaited_once()
+    transaction.assert_not_called()
+
+
+def test_failed_twitch_message_edit_does_not_advance_last_metadata(monkeypatch):
+    use_credentials(monkeypatch)
+    row = announcement(
+        was_live=True,
+        discord_message_id=42,
+        last_title="old title",
+        last_game="old game",
+        message="{streamer}: {title} ({game})",
+    )
+    session = FakeSession(live={"streamer": True})
+    session.get = lambda url, headers=None, params=None: FakeResponse(
+        200,
+        {"data": [{"user_login": "streamer", "title": "new title", "game_name": "new game"}]},
+    )
+    cog = make_loop_cog(session)
+    cog._update_announcement_message = AsyncMock(return_value=False)
+    monkeypatch.setattr(twitch_module.store, "load", lambda: {"announcements": [dict(row)]})
+    transaction = Mock()
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    cog._update_announcement_message.assert_awaited_once()
+    transaction.assert_not_called()
+
+
+def test_successful_twitch_send_with_failed_persistence_is_retried(monkeypatch):
+    use_credentials(monkeypatch)
+    persisted = [announcement(was_live=False)]
+    sends = []
+
+    async def send(item, stream):
+        sends.append(item["id"])
+        return SimpleNamespace(id=900 + len(sends))
+
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [dict(persisted[0])]},
+    )
+    monkeypatch.setattr(twitch_module.store, "transaction", lambda mutator: (False, None))
+
+    for _ in range(2):
+        cog = make_loop_cog(FakeSession(live={"streamer": True}))
+        cog._send_announcement = AsyncMock(side_effect=send)
+        asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    assert sends == [1, 1]
+    assert persisted[0]["was_live"] is False
