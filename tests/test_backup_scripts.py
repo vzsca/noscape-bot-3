@@ -31,7 +31,7 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'tarfile.data_filter(member, root)' in script
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
-    assert 'Refusing to restore into the volume currently mounted by the bot.' in script
+    assert 'Refusing to restore into a volume attached to a container.' in script
     assert 'docker ps --all --quiet --filter "volume=$volume"' in script
     assert 'docker volume create --label "com.noscape.restore.owner=$staging_id" "$staging_volume"' in script
     assert 'staging_owner' in script
@@ -281,7 +281,7 @@ exit 3
         encoding="utf-8",
     )
     age = bin_dir / "age"
-    age.write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    age.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     docker.chmod(0o755)
     age.chmod(0o755)
     identity = tmp_path / "identity.txt"
@@ -292,6 +292,7 @@ exit 3
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "CALL_LOG": str(call_log),
+        "OWNER_FILE": str(tmp_path / "staging-owner"),
         "AGE_IDENTITY_FILE": str(identity),
     }
 
@@ -323,10 +324,16 @@ set -eu
 printf '%s\\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == "compose" ]]; then
   exit 0
+elif [[ "$1" == "ps" ]]; then
+  exit 0
 elif [[ "$1" == "volume" && "$2" == "inspect" ]]; then
   [[ "$3" == "target-volume" ]] && exit 0
+  if [[ "$3" == "--format" ]]; then cat "$OWNER_FILE"; exit 0; fi
   exit 1
-elif [[ "$1" == "volume" && ( "$2" == "create" || "$2" == "rm" ) ]]; then
+elif [[ "$1" == "volume" && "$2" == "create" ]]; then
+  printf '%s' "$4" | sed 's/.*=//' > "$OWNER_FILE"
+  exit 0
+elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
   exit 0
 elif [[ "$1" == "run" ]]; then
   args="$*"
