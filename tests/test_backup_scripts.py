@@ -281,7 +281,7 @@ def test_backup_attempts_restart_even_when_temporary_cleanup_fails(tmp_path):
     rm.write_text(
         f"""#!/usr/bin/env bash
 for arg in "$@"; do
-  if [[ "$arg" == *".tmp."* && "${FAIL_TEMP_CLEANUP:-false}" == "true" ]]; then
+  if [[ "$arg" == *".tmp."* && "${{FAIL_TEMP_CLEANUP:-false}}" == "true" ]]; then
     echo "simulated temporary cleanup failure" >&2
     exit 19
   fi
