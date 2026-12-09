@@ -221,6 +221,7 @@ def test_going_offline_resets_state(monkeypatch):
     rows = [
         announcement(
             was_live=True,
+            stream_id="old-stream",
             discord_message_id=42,
             last_title="t",
             last_game="g",
@@ -231,6 +232,7 @@ def test_going_offline_resets_state(monkeypatch):
 
     item = saved["announcements"][0]
     assert item["was_live"] is False
+    assert item["stream_id"] is None
     assert item["discord_message_id"] is None
 
 
