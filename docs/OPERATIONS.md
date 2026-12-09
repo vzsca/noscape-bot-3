@@ -66,6 +66,19 @@ volumes:
 
 Then run `docker compose up -d` and verify the bot starts, sees the expected announcements, and reports the expected API configuration status. Keep the original volume untouched until the restored instance has been validated. After testing, restore the original Compose volume declaration if you are not promoting the restored volume.
 
+## Announcement delivery behavior
+
+The announcement pollers use persisted state to resume after ordinary API or Discord failures:
+
+- Twitch records each confirmed state transition immediately after the corresponding send or message edit succeeds.
+- YouTube records each upload immediately after its announcement succeeds. It checks at most the 10 most recent uploads per channel and announces unseen uploads oldest-first.
+- A newly configured YouTube announcement stores the current latest upload as its baseline; it does not replay the channel's existing upload history.
+- If a state write fails while the bot is running, the poller retains the update in memory and retries the write on a later poll. It does not intentionally repeat the acknowledged operation while that pending update remains in memory.
+- Pending updates are not a durable outbox. If the process stops after Discord accepts a message but before the corresponding local state write succeeds, the operation may be repeated after restart. Delivery is therefore not exactly-once.
+- If the previous YouTube upload marker is older than the 10-item recovery window, the bot can only catch up the 10 uploads returned by that window; older uploads are skipped.
+
+For release validation, test both a normal restart and a forced stop during announcement delivery in a non-production Discord server. Confirm the expected behavior and check for duplicate messages before enabling production announcements.
+
 ## Recovery limitations
 
 - API credentials are plaintext inside the running data volume. Encryption protects the backup while stored or transferred; it does not encrypt credentials at rest in the container.
