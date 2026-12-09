@@ -115,3 +115,41 @@ def test_set_and_remove_invalidate_the_cache(tmp_path, monkeypatch):
     assert api_credentials.get(1, "youtube")["api_key"] == "key-number-2"
     assert api_credentials.remove(1, "youtube")
     assert api_credentials.get(1, "youtube") is None
+
+
+
+def test_malformed_credential_records_fail_closed_without_overwrite(tmp_path, monkeypatch):
+    import json
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    config_file = tmp_path / "api_credentials.json"
+    original = {"1": {"youtube": {"api_key": "existing-secret"}}, "broken": {"twitch": {}}}
+    config_file.write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+
+    with pytest.raises(JsonStoreError):
+        api_credentials.get(1, "youtube")
+    with pytest.raises(JsonStoreError):
+        api_credentials.set_credentials(2, "youtube", {"api_key": "new-secret"})
+
+    assert json.loads(config_file.read_text(encoding="utf-8")) == original
+
+
+def test_unknown_platform_record_is_not_silently_discarded(tmp_path, monkeypatch):
+    import json
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    config_file = tmp_path / "api_credentials.json"
+    original = {"1": {"legacy-platform": {"token": "legacy-secret"}}}
+    config_file.write_text(json.dumps(original), encoding="utf-8")
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(api_credentials, "_CACHE", None)
+
+    with pytest.raises(JsonStoreError):
+        api_credentials.get(1, "youtube")
+    assert json.loads(config_file.read_text(encoding="utf-8")) == original
