@@ -150,7 +150,7 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'if [[ "$owner" == "$staging_id" ]]' in script
     assert '--volume "$staging_volume:/restore"' in script
     assert '--volume "$staging_volume:/staging:ro"' in script
-    assert 'shutil.copytree(source, target, dirs_exist_ok=True' in script
+    assert 'shutil.copytree(source, temporary, dirs_exist_ok=True, copy_function=shutil.copy2)' in script
     assert script.count('age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup"') == 1
 
 
