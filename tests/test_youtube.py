@@ -114,10 +114,13 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
         ),
     )
     monkeypatch.setattr(cog, "_send_announcement", AsyncMock(return_value=True))
-    monkeypatch.setattr(
-        "cogs.youtube.store.transaction",
-        lambda mutator: (True, mutator({"announcements": announcements})),
-    )
+    transaction_calls = []
+
+    def transaction(mutator):
+        transaction_calls.append(True)
+        return True, mutator({"announcements": announcements})
+
+    monkeypatch.setattr("cogs.youtube.store.transaction", transaction)
 
     asyncio.run(cog._poll_youtube_announcements())
 
@@ -127,3 +130,4 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
         "UC123",
     )
     assert cog._send_announcement.await_count == 2
+    assert transaction_calls == [True]
