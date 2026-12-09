@@ -63,5 +63,11 @@ if [[ ! -s "$temp_output" ]]; then
   exit 1
 fi
 chmod 600 "$temp_output"
-mv -- "$temp_output" "$output"
+# Publish atomically without replacing a path created after the initial existence check.
+# The temporary file lives beside the destination, keeping the hard link on one filesystem.
+if ! ln -- "$temp_output" "$output"; then
+  echo "Could not publish backup without overwriting an existing path: $output" >&2
+  exit 1
+fi
+rm -- "$temp_output"
 echo "Encrypted backup created: $output"
