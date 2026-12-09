@@ -40,6 +40,7 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     @commands.command(name="create_annonce")
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
+    @commands.max_concurrency(1, per=commands.BucketType.user, wait=False)
     async def create_annonce(self, ctx):
         def check(message: discord.Message) -> bool:
             return message.author.id == ctx.author.id and message.channel.id == ctx.channel.id
