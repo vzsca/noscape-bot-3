@@ -38,12 +38,14 @@ fi
 
 mkdir -p "$(dirname "$output")"
 umask 077
-restart_bot() {
+temp_output="$(mktemp "${output}.tmp.XXXXXX")"
+cleanup() {
+  rm -f "$temp_output"
   if [[ "$was_running" == "true" ]]; then
     docker compose start bot >/dev/null
   fi
 }
-trap restart_bot EXIT
+trap cleanup EXIT
 
 if [[ "$was_running" == "true" ]]; then
   docker compose stop bot >/dev/null
@@ -53,11 +55,12 @@ echo "Creating encrypted backup of Docker volume '$volume'..."
 docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --volume "$volume:/data:ro" alpine:3.21 \
-  tar -czf - -C /data . | age --recipient "$AGE_RECIPIENT" --output "$output"
+  tar -czf - -C /data . | age --recipient "$AGE_RECIPIENT" --output "$temp_output"
 
-if [[ ! -s "$output" ]]; then
+if [[ ! -s "$temp_output" ]]; then
   echo "Backup output is empty; backup failed." >&2
   exit 1
 fi
-chmod 600 "$output"
+chmod 600 "$temp_output"
+mv -- "$temp_output" "$output"
 echo "Encrypted backup created: $output"
