@@ -105,7 +105,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
                 expires_in = int(data.get("expires_in", 0) or 0)
                 self._tokens[key] = (token, time.time() + max(30, expires_in - 60))
                 return client_id, token
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        except (aiohttp.ClientError, asyncio.TimeoutError, TypeError, ValueError) as exc:
             # aiohttp exceptions may include the request URL, which contains client_secret.
             self._apply_backoff(key)
             logger.warning("Twitch authentication request failed (%s); backing off.", type(exc).__name__)
