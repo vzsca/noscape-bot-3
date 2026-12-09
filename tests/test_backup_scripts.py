@@ -32,8 +32,11 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
     assert 'Refusing to restore into the volume currently mounted by the bot.' in script
-    assert 'docker volume create "$staging_volume"' in script
+    assert 'docker ps --all --quiet --filter "volume=$volume"' in script
+    assert 'docker volume create --label "com.noscape.restore.owner=$staging_id" "$staging_volume"' in script
+    assert 'staging_owner' in script
     assert 'trap cleanup EXIT' in script
+    assert 'if [[ "$owner" == "$staging_id" ]]' in script
     assert '--volume "$staging_volume:/restore"' in script
     assert '--volume "$staging_volume:/staging:ro"' in script
     assert 'shutil.copytree(source, target, dirs_exist_ok=True' in script
@@ -194,10 +197,14 @@ set -eu
 printf '%s\\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == "compose" ]]; then
   exit 0
+elif [[ "$1" == "ps" ]]; then
+  exit 0
 elif [[ "$1" == "volume" && "$2" == "inspect" ]]; then
   [[ "$3" == "target-volume" ]] && exit 0
+  if [[ "$3" == "--format" ]]; then cat "$OWNER_FILE"; exit 0; fi
   exit 1
 elif [[ "$1" == "volume" && "$2" == "create" ]]; then
+  printf '%s' "$4" | sed 's/.*=//' > "$OWNER_FILE"
   exit 0
 elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
   exit 0
@@ -232,6 +239,7 @@ printf 'ciphertext'
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "CALL_LOG": str(call_log),
+        "OWNER_FILE": str(tmp_path / "staging-owner"),
         "AGE_IDENTITY_FILE": str(identity),
     }
 
@@ -251,6 +259,57 @@ printf 'ciphertext'
     assert len(run_calls) == 2  # target emptiness check + staged extraction; no publish step
     assert "target-volume:/restore:ro" in run_calls[0]
     assert "noscape-restore-" in run_calls[1]
+
+
+def test_restore_refuses_target_volume_attached_to_any_container(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    call_log = tmp_path / "restore-calls.log"
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+set -eu
+printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
+  exit 0
+elif [[ "$1" == "ps" ]]; then
+  echo attached-container-id
+  exit 0
+fi
+exit 3
+""",
+        encoding="utf-8",
+    )
+    age = bin_dir / "age"
+    age.write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    docker.chmod(0o755)
+    age.chmod(0o755)
+    identity = tmp_path / "identity.txt"
+    identity.write_text("AGE-SECRET-KEY-TEST", encoding="utf-8")
+    backup = tmp_path / "backup.tar.gz.age"
+    backup.write_bytes(b"encrypted")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CALL_LOG": str(call_log),
+        "AGE_IDENTITY_FILE": str(identity),
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "restore-data.sh"), str(backup), "target-volume"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "attached to a container" in result.stderr
+    calls = call_log.read_text(encoding="utf-8")
+    assert "ps --all --quiet --filter volume=target-volume" in calls
+    assert "volume create" not in calls
+    assert " run " not in f" {calls} "
 
 
 def test_restore_publishes_only_after_staged_extraction_succeeds(tmp_path):
