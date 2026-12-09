@@ -168,8 +168,10 @@ if [[ "$1" == "compose" && "$2" == "ps" ]]; then
 elif [[ "$1" == "compose" && ( "$2" == "stop" || "$2" == "start" ) ]]; then
   exit 0
 elif [[ "$1" == "inspect" ]]; then
-  if [[ "$3" == *State.Running* ]]; then echo true; else echo fake-volume; fi
+  if [[ "$3" == *State.Running* ]]; then echo "${BOT_RUNNING:-true}"; else echo fake-volume; fi
 elif [[ "$1" == "run" ]]; then
+  printf 'partial-archive-data'
+  if [[ "${FAIL_DOCKER_RUN:-false}" == "true" ]]; then exit 42; fi
   printf 'encrypted-source-data'
 else
   exit 2
@@ -243,6 +245,48 @@ def test_backup_restarts_bot_and_removes_temp_data_when_encryption_fails(tmp_pat
     assert "compose start bot" in calls
     assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
 
+
+
+def test_backup_fails_if_docker_archive_stream_fails_even_when_age_sees_eof(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+    env["FAIL_DOCKER_RUN"] = "true"
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert not output.exists()
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" in calls
+    assert "compose start bot" in calls
+    assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
+
+
+def test_backup_does_not_start_bot_that_was_already_stopped(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+    env["BOT_RUNNING"] = "false"
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" not in calls
+    assert "compose start bot" not in calls
 
 
 def test_backup_refuses_existing_output_without_stopping_bot(tmp_path):
