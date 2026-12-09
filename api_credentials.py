@@ -1,0 +1,117 @@
+"""Persistent, guild-isolated storage for per-server API credentials."""
+
+import copy
+import os
+import threading
+
+from storage_paths import data_path
+
+from safe_json import JsonStoreError, atomic_write, load_object
+
+CONFIG_FILE = data_path("api_credentials.json")
+_LOCK = threading.RLock()
+_CACHE: tuple[tuple[str, tuple[int, int, int] | None], dict] | None = None
+
+
+def _signature() -> tuple[int, int, int] | None:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
+    try:
+        stat = CONFIG_FILE.stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _cached_view() -> dict[str, dict[str, dict[str, str]]]:
+    """Return a validated cached view, refreshing it when the backing file changes."""
+    global _CACHE
+    key = (str(CONFIG_FILE), _signature())
+    if _CACHE is not None and _CACHE[0] == key:
+        return _CACHE[1]
+    clean = _read_file()
+    _CACHE = ((str(CONFIG_FILE), _signature()), clean)
+    return clean
+
+
+def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
+    """Return an isolated mutable copy for credential updates."""
+    return copy.deepcopy(_cached_view())
+
+
+def _read_file() -> dict[str, dict[str, dict[str, str]]]:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
+    if os.name != "nt" and CONFIG_FILE.exists():
+        CONFIG_FILE.chmod(0o600)
+    data = load_object(CONFIG_FILE, {})
+    if not isinstance(data, dict):
+        raise JsonStoreError(f"Invalid JSON structure in {CONFIG_FILE}")
+    clean: dict[str, dict[str, dict[str, str]]] = {}
+    for guild_id, values in data.items():
+        if not isinstance(guild_id, str) or not guild_id.isdigit() or int(guild_id) <= 0:
+            raise JsonStoreError(f"Invalid guild ID in API credential store: {CONFIG_FILE}")
+        if not isinstance(values, dict):
+            raise JsonStoreError(f"Invalid credential record for guild {guild_id}: {CONFIG_FILE}")
+        platforms: dict[str, dict[str, str]] = {}
+        for platform, credentials in values.items():
+            if platform not in {"twitch", "youtube"} or not isinstance(credentials, dict):
+                raise JsonStoreError(
+                    f"Invalid {platform!r} credential record for guild {guild_id}: {CONFIG_FILE}"
+                )
+            if not all(
+                isinstance(key, str) and isinstance(value, str) and value
+                for key, value in credentials.items()
+            ):
+                raise JsonStoreError(
+                    f"Invalid credential values for guild {guild_id}, platform {platform}: {CONFIG_FILE}"
+                )
+            platforms[platform] = dict(credentials)
+        if platforms:
+            clean[guild_id] = platforms
+    return clean
+
+
+def _save_unlocked(data: dict[str, dict[str, dict[str, str]]]) -> None:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to replace API credentials through a symbolic link: {CONFIG_FILE}")
+    mode = 0o600 if os.name != "nt" else None
+    global _CACHE
+    _CACHE = None
+    atomic_write(CONFIG_FILE, data, mode=mode)
+
+
+def get(guild_id: int, platform: str) -> dict[str, str] | None:
+    with _LOCK:
+        values = _cached_view().get(str(guild_id), {}).get(platform)
+        return copy.deepcopy(values) if isinstance(values, dict) else None
+
+
+def set_credentials(guild_id: int, platform: str, credentials: dict[str, str]) -> None:
+    if guild_id <= 0:
+        raise ValueError("guild_id must be positive")
+    if platform not in {"twitch", "youtube"}:
+        raise ValueError("unsupported platform")
+    if not credentials or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in credentials.items()):
+        raise ValueError("credentials must contain non-empty string values")
+    with _LOCK:
+        data = _load_unlocked()
+        data.setdefault(str(guild_id), {})[platform] = dict(credentials)
+        _save_unlocked(data)
+
+
+def remove(guild_id: int, platform: str) -> bool:
+    if guild_id <= 0 or platform not in {"twitch", "youtube"}:
+        return False
+    with _LOCK:
+        data = _load_unlocked()
+        guild = data.get(str(guild_id), {})
+        if platform not in guild:
+            return False
+        guild.pop(platform, None)
+        if guild:
+            data[str(guild_id)] = guild
+        else:
+            data.pop(str(guild_id), None)
+        _save_unlocked(data)
+        return True

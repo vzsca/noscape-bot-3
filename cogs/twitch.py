@@ -1,0 +1,360 @@
+"""Twitch integration with guild-safe credentials and bounded API caching."""
+
+import asyncio
+import logging
+import time
+from urllib.parse import urlparse
+
+import aiohttp
+import discord
+from discord.ext import commands, tasks
+
+import announcement_store as store
+import integration_config
+
+logger = logging.getLogger("noscape-bot-3")
+CACHE_TTL = 300
+STREAM_CACHE_TTL = 60
+HELIX_MAX_LOGINS = 100  # Twitch Helix accepts at most 100 user_login values per request
+
+
+class TwitchCog(commands.Cog, name="Twitch"):
+    def __init__(self, bot):
+        self.bot = bot
+        self._tokens = {}
+        self._stream_cache = {}
+        self._backoff_until = {}
+        self._session = None
+        self.twitch_task.start()
+
+    def cog_unload(self):
+        self.twitch_task.cancel()
+        if self._session and not self._session.closed:
+            asyncio.create_task(self._session.close())
+        self._session = None
+
+    def _prune_caches(self):
+        now = time.time()
+        self._tokens = {k: v for k, v in self._tokens.items() if now < v[1]}
+        self._stream_cache = {k: v for k, v in self._stream_cache.items() if now - v[1] < CACHE_TTL}
+        self._backoff_until = {k: v for k, v in self._backoff_until.items() if now < v}
+
+    async def _get_session(self):
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+        return self._session
+
+    @staticmethod
+    def _extract_twitch_login(url):
+        try:
+            parsed = urlparse(url.strip())
+            host = parsed.netloc.lower().split(":")[0]
+            if parsed.scheme not in {"http", "https"} or host not in {"twitch.tv", "www.twitch.tv"}:
+                return None
+            login = parsed.path.strip("/").split("/")[0].lower()
+            if not login or login in {"directory", "downloads", "jobs", "p", "search", "settings", "subscriptions", "videos"}:
+                return None
+            return login
+        except ValueError:
+            return None
+
+    async def _get_access_token(self, session, guild_id):
+        credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
+        if not credentials:
+            return None
+        client_id, client_secret = credentials
+        key = (client_id, client_secret)
+        cached = self._tokens.get(key)
+        if cached and time.time() < cached[1]:
+            return client_id, cached[0]
+        try:
+            async with session.post(
+                "https://id.twitch.tv/oauth2/token",
+                params={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "grant_type": "client_credentials",
+                },
+            ) as response:
+                if response.status != 200:
+                    logger.warning("Twitch authentication failed (HTTP %s).", response.status)
+                    return None
+                data = await response.json()
+                token = data.get("access_token")
+                expires_in = int(data.get("expires_in", 0) or 0)
+                if not token:
+                    return None
+                self._tokens[key] = (token, time.time() + max(30, expires_in - 60))
+                return client_id, token
+        except (aiohttp.ClientError, ValueError):
+            logger.exception("Twitch authentication request failed.")
+            return None
+
+    async def _get_streams(self, session, guild_id, logins):
+        """Fetch live status in batches; missing keys mean the API could not verify them."""
+        credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
+        if not credentials:
+            return {}
+        client_id, client_secret = credentials
+        credential_key = (client_id, client_secret)
+        if time.time() < self._backoff_until.get(credential_key, 0):
+            return {}
+
+        now = time.time()
+        results = {}
+        missing = []
+        for login in dict.fromkeys(logins):
+            cached = self._stream_cache.get((client_id, login))
+            if cached and now - cached[1] < STREAM_CACHE_TTL:
+                results[login] = cached[0]
+            else:
+                missing.append(login)
+        if not missing:
+            return results
+
+        auth = await self._get_access_token(session, guild_id)
+        if not auth:
+            return results
+        client_id, token = auth
+
+        for offset in range(0, len(missing), HELIX_MAX_LOGINS):
+            chunk = missing[offset:offset + HELIX_MAX_LOGINS]
+            try:
+                async with session.get(
+                    "https://api.twitch.tv/helix/streams",
+                    headers={"Client-Id": client_id, "Authorization": f"Bearer {token}"},
+                    params=[("user_login", login) for login in chunk] + [("first", str(len(chunk)))],
+                ) as response:
+                    if response.status == 401:
+                        self._tokens.pop(credential_key, None)
+                        break
+                    if response.status == 429:
+                        self._backoff_until[credential_key] = time.time() + 120
+                        logger.warning("Twitch rate limit reached; backing off.")
+                        break
+                    if response.status != 200:
+                        logger.warning("Twitch API returned HTTP %s.", response.status)
+                        break
+                    streams = (await response.json()).get("data", [])
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                logger.exception("Unable to check %s Twitch channel(s).", len(chunk))
+                break
+
+            live = {}
+            requested = set(chunk)
+            for stream in streams:
+                login = str(stream.get("user_login", "")).lower()
+                if login in requested:
+                    live[login] = {
+                        "streamer": login,
+                        "title": stream.get("title", ""),
+                        "game": stream.get("game_name", ""),
+                        "url": f"https://www.twitch.tv/{login}",
+                    }
+            checked_at = time.time()
+            for login in chunk:
+                results[login] = live.get(login)
+                self._stream_cache[(client_id, login)] = (live.get(login), checked_at)
+        return results
+
+    async def _get_stream_data(self, session, guild_id, login):
+        """Single-channel compatibility wrapper; unknown and offline both return None."""
+        return (await self._get_streams(session, guild_id, [login])).get(login)
+
+    @staticmethod
+    def _format_message(message, data):
+        for key in ("streamer", "title", "game", "url"):
+            message = message.replace("{" + key + "}", str(data.get(key, "")))
+        return message[:2000]
+
+    async def _send_announcement(self, announcement, stream_data):
+        channel_id = announcement.get("channel_id")
+        guild_id = announcement.get("guild_id")
+        template = announcement.get("message")
+        if not channel_id or not guild_id or not template:
+            return None
+
+        try:
+            channel = self.bot.get_channel(int(channel_id))
+        except (TypeError, ValueError):
+            return None
+
+        if channel is None or getattr(channel.guild, "id", None) != guild_id:
+            logger.warning("Blocked Twitch announcement with mismatched guild/channel.")
+            return None
+
+        try:
+            return await channel.send(
+                self._format_message(template, stream_data),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            logger.warning("Failed to send Twitch announcement for guild %s.", guild_id)
+            return None
+
+    async def _update_announcement_message(self, announcement, stream_data):
+        template = str(announcement.get("message") or "")
+        if not any(placeholder in template for placeholder in ("{title}", "{game}")):
+            return False
+
+        message_id = announcement.get("discord_message_id")
+        channel_id = announcement.get("channel_id")
+        guild_id = announcement.get("guild_id")
+        if not message_id or not channel_id or not guild_id:
+            return False
+
+        try:
+            channel = self.bot.get_channel(int(channel_id))
+        except (TypeError, ValueError):
+            return False
+
+        if channel is None or getattr(channel.guild, "id", None) != guild_id:
+            logger.warning("Blocked Twitch announcement update with mismatched guild/channel.")
+            return False
+
+        try:
+            message = await channel.fetch_message(int(message_id))
+            await message.edit(
+                content=self._format_message(announcement["message"], stream_data),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return True
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            logger.warning(
+                "Failed to update Twitch announcement for guild %s, announcement %s.",
+                guild_id,
+                announcement.get("id"),
+            )
+            return False
+
+    async def test_announcement(self, announcement):
+        login = self._extract_twitch_login(announcement.get("source_url", ""))
+        if not login or not announcement.get("guild_id"):
+            return False
+        message = await self._send_announcement(
+            announcement,
+            {
+                "streamer": login,
+                "title": "Test stream",
+                "game": "Test category",
+                "url": f"https://www.twitch.tv/{login}",
+            },
+        )
+        return message is not None
+
+    @tasks.loop(seconds=60)
+    async def twitch_task(self):
+        try:
+            await self._poll_twitch_announcements()
+        except Exception:
+            logger.exception("Unexpected Twitch polling failure; the next cycle will retry.")
+
+    async def _poll_twitch_announcements(self):
+        self._prune_caches()
+        data = await asyncio.to_thread(store.load)
+        announcements = [
+            a
+            for a in data["announcements"]
+            if a.get("type") == "twitch" and a.get("guild_id")
+        ]
+        if not announcements:
+            return
+
+        session = await self._get_session()
+        updates = {}
+        expected_identity = {
+            (int(item["guild_id"]), item.get("id")): (
+                item.get("type"), item.get("source_url"), item.get("channel_id")
+            )
+            for item in announcements
+        }
+
+        # Share lookups across announcements and guilds using the same API identity.
+        targets = {}
+        parsed = []
+        for announcement in announcements:
+            guild_id = int(announcement["guild_id"])
+            login = self._extract_twitch_login(announcement.get("source_url", ""))
+            credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
+            if not login or not credentials:
+                continue
+            parsed.append((announcement, login, credentials))
+            targets.setdefault(credentials, (guild_id, set()))[1].add(login)
+
+        credential_keys = list(targets)
+        fetched = await asyncio.gather(
+            *(
+                self._get_streams(session, targets[key][0], sorted(targets[key][1]))
+                for key in credential_keys
+            )
+        )
+        statuses = dict(zip(credential_keys, fetched, strict=True))
+
+        for announcement, login, credentials in parsed:
+            guild_id = int(announcement["guild_id"])
+            result = statuses.get(credentials, {})
+            if login not in result:
+                continue  # transient API failure: preserve the last known state
+            stream = result[login]
+            is_live = stream is not None
+            announcement_key = (guild_id, announcement.get("id"))
+
+            if "was_live" not in announcement or announcement.get("was_live") is None:
+                updates[announcement_key] = {"was_live": is_live}
+                continue
+
+            was_live = bool(announcement.get("was_live", False))
+
+            if is_live and not was_live:
+                sent_message = await self._send_announcement(announcement, stream)
+                if sent_message is not None:
+                    updates[announcement_key] = {
+                        "was_live": True,
+                        "discord_message_id": sent_message.id,
+                        "last_title": str(stream.get("title", "")),
+                        "last_game": str(stream.get("game", "")),
+                    }
+            elif is_live and was_live:
+                current_title = str(stream.get("title", ""))
+                previous_title = str(announcement.get("last_title", ""))
+                current_game = str(stream.get("game", ""))
+                previous_game = str(announcement.get("last_game", ""))
+                if current_title != previous_title or current_game != previous_game:
+                    if await self._update_announcement_message(announcement, stream):
+                        updates[announcement_key] = {
+                            "last_title": current_title,
+                            "last_game": current_game,
+                        }
+            elif not is_live and was_live:
+                updates[announcement_key] = {
+                    "was_live": False,
+                    "discord_message_id": None,
+                    "last_title": None,
+                    "last_game": None,
+                }
+
+        if updates:
+            def apply_updates(current):
+                count = 0
+                for item in current["announcements"]:
+                    key = (item.get("guild_id"), item.get("id"))
+                    values = updates.get(key)
+                    if values is None or (
+                        item.get("type"), item.get("source_url"), item.get("channel_id")
+                    ) != expected_identity.get(key):
+                        continue  # the announcement may have been deleted and its ID reused
+                    item.update(values)
+                    count += 1
+                return count
+
+            saved, _ = await asyncio.to_thread(store.transaction, apply_updates)
+            if not saved:
+                logger.error("Could not persist Twitch announcement state updates.")
+
+    @twitch_task.before_loop
+    async def before_twitch_task(self):
+        await self.bot.wait_until_ready()
+
+
+async def setup(bot):
+    await bot.add_cog(TwitchCog(bot))
