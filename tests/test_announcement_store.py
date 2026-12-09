@@ -83,7 +83,6 @@ def test_announcement_store_rejects_symlink_on_read(tmp_path, monkeypatch):
 
 def test_announcement_store_rejects_symlink_on_write(tmp_path, monkeypatch):
     import pytest
-    from safe_json import JsonStoreError
 
     target = tmp_path / "outside.json"
     target.write_text('{"announcements": []}', encoding="utf-8")
