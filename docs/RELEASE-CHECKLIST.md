@@ -44,7 +44,8 @@ Use a dedicated test server and a test bot, never a production server.
 
 - [ ] Confirm the container runs as UID/GID 10001.
 - [ ] Confirm the root filesystem is read-only and the only persistent writable mount is `/data`.
-- [ ] Run `bash scripts/backup-data.sh` with an age public recipient and verify that the output is encrypted and mode-restricted.\n- [ ] Restore the backup into a separate empty named volume with `scripts/restore-data.sh`; verify UID/GID `10001:10001`, expected JSON files, and bot startup before promoting it.
+- [ ] Run `bash scripts/backup-data.sh` with an age public recipient and verify that the output is encrypted and mode-restricted.
+- [ ] Restore the backup into a separate empty named volume with `scripts/restore-data.sh`; verify UID/GID `10001:10001`, expected JSON files, and bot startup before promoting it.
 - [ ] Confirm logs contain no bot token, Twitch client secret or YouTube API key.
 - [ ] Document an operator's credential rotation and incident-response procedure.
 

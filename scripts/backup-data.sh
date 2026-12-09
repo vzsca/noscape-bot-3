@@ -31,16 +31,17 @@ fi
 
 was_running="$(docker inspect --format '{{.State.Running}}' "$container")"
 output="${1:-backups/noscape-bot-3-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.age}"
-if [[ -e "$output" ]]; then
+if [[ -e "$output" || -L "$output" ]]; then
   echo "Refusing to overwrite existing backup: $output" >&2
   exit 1
 fi
 
 mkdir -p "$(dirname "$output")"
 umask 077
-temp_output="$(mktemp "${output}.tmp.XXXXXX")"
+temp_dir="$(mktemp -d "${output}.tmp.XXXXXX")"
+temp_output="$temp_dir/backup.tar.gz.age"
 cleanup() {
-  rm -f "$temp_output"
+  rm -rf "$temp_dir"
   if [[ "$was_running" == "true" ]]; then
     docker compose start bot >/dev/null
   fi
