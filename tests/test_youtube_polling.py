@@ -12,6 +12,7 @@ from cogs.youtube import YouTubeCog
 
 def make_cog():
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
