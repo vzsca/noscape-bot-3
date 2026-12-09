@@ -116,8 +116,18 @@ def set_credentials(guild_id: int, platform: str, credentials: dict[str, str]) -
         raise ValueError("guild_id must be positive")
     if platform not in {"twitch", "youtube"}:
         raise ValueError("unsupported platform")
-    if not credentials or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in credentials.items()):
-        raise ValueError("credentials must contain non-empty string values")
+    expected_keys = {"client_id", "client_secret"} if platform == "twitch" else {"api_key"}
+    if (
+        set(credentials) != expected_keys
+        or not all(
+            isinstance(key, str)
+            and isinstance(value, str)
+            and value.strip()
+            and "\\x00" not in value
+            for key, value in credentials.items()
+        )
+    ):
+        raise ValueError(f"{platform} credentials must match the required non-empty fields")
     with _LOCK:
         data = _load_unlocked()
         data.setdefault(str(guild_id), {})[platform] = dict(credentials)
