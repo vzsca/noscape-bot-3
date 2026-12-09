@@ -85,6 +85,7 @@ def _read_file() -> dict[str, dict[str, dict[str, str]]]:
             expected_keys = {"client_id", "client_secret"} if platform == "twitch" else {"api_key"}
             if set(credentials) != expected_keys or not all(
                 isinstance(key, str) and isinstance(value, str) and value.strip()
+                and "\x00" not in value
                 for key, value in credentials.items()
             ):
                 raise JsonStoreError(
