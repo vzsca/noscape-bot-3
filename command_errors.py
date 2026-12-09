@@ -20,26 +20,26 @@ async def handle_command_error(ctx, error):
 
     if isinstance(error, commands.CommandOnCooldown):
         return await ctx.send(
-            f"⏳ Réessaie dans {error.retry_after:.1f} seconde(s)."
+            f"⏳ Please try again in {error.retry_after:.1f} second(s)."
         )
 
     if isinstance(error, commands.MissingPermissions):
-        return await ctx.send("❌ Tu n'as pas les permissions nécessaires pour cette commande.")
+        return await ctx.send("❌ You do not have the permissions required to use this command.")
 
     if isinstance(error, commands.BotMissingPermissions):
-        return await ctx.send("❌ Il me manque des permissions Discord pour effectuer cette action.")
+        return await ctx.send("❌ I am missing the Discord permissions required to perform this action.")
 
     if isinstance(error, commands.NoPrivateMessage):
-        return await ctx.send("❌ Cette commande doit être utilisée dans un serveur.")
+        return await ctx.send("❌ This command can only be used in a server.")
 
     if isinstance(error, commands.MissingRequiredArgument):
-        return await ctx.send(f"❌ Argument manquant : `{error.param.name}`.")
+        return await ctx.send(f"❌ Missing argument: `{error.param.name}`.")
 
     if isinstance(error, commands.BadArgument):
-        return await ctx.send("❌ Un argument est invalide. Vérifie la syntaxe de la commande.")
+        return await ctx.send("❌ One of the arguments is invalid. Check the command syntax.")
 
     if isinstance(error, commands.CheckFailure):
-        return await ctx.send("❌ Tu ne peux pas utiliser cette commande dans ce contexte.")
+        return await ctx.send("❌ You cannot use this command in this context.")
 
     original = error.original if isinstance(error, commands.CommandInvokeError) else error
     command_name = getattr(ctx.command, "qualified_name", "unknown")
