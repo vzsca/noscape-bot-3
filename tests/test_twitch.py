@@ -1,9 +1,9 @@
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import discord
-import time
 
 from cogs.twitch import TwitchCog
 
