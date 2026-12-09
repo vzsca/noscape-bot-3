@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +31,7 @@ def _run_restore_archive(tmp_path: Path, members, *, max_file_bytes=None, max_to
     match = re.search(r"""restore_archive='(.*?)'\necho "Validating""", script, re.DOTALL)
     assert match, "restore archive program not found"
     source = match.group(1)
-    target = tmp_path / "restore"
-    target.mkdir()
+    target = Path(tempfile.mkdtemp(prefix="restore-", dir=tmp_path))
     source = source.replace('root = "/restore"', f"root = {str(target)!r}")
     # Exercise archive validation without requiring root privileges in CI.
     source = source.replace(
