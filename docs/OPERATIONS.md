@@ -45,7 +45,7 @@ AGE_IDENTITY_FILE="$HOME/.config/age/noscape-bot-3.txt" \
   bash scripts/restore-data.sh /secure/backups/noscape-bot-3.tar.gz.age noscape_bot_3_restore
 ```
 
-The restore script decrypts and validates the archive before extraction, rejects links and special files, requires an empty target volume, and assigns restored files to UID/GID `10001:10001`. It never modifies the currently mounted bot volume. Use only backups you created or otherwise trust.
+The restore script requires an empty target volume and refuses the volume currently mounted by the bot. It decrypts, validates, and extracts the archive in one pass into a disposable staging volume, rejecting links and special files; only after that succeeds does it copy the validated contents into the target and assign UID/GID `10001:10001`. The staging volume is removed on exit. The target volume is not modified when decryption or archive validation fails. Keep the bot stopped and do not use the target volume concurrently during restore; if the final copy is interrupted, discard that partially populated target and retry with a new empty volume. Use only backups you created or otherwise trust.
 
 Inspect the restored volume before switching the bot to it:
 

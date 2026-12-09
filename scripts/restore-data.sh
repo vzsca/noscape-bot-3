@@ -8,8 +8,8 @@ if ! command -v docker >/dev/null 2>&1 || ! command -v age >/dev/null 2>&1; then
   echo "docker and age are required." >&2
   exit 1
 fi
-if [[ -z "${AGE_IDENTITY_FILE:-}" || ! -f "$AGE_IDENTITY_FILE" ]]; then
-  echo "Set AGE_IDENTITY_FILE to the private age identity file." >&2
+if [[ -z "${AGE_IDENTITY_FILE:-}" || ! -f "$AGE_IDENTITY_FILE" || -L "$AGE_IDENTITY_FILE" ]]; then
+  echo "Set AGE_IDENTITY_FILE to a regular, non-symlink private age identity file." >&2
   exit 1
 fi
 if [[ $# -ne 2 ]]; then
@@ -19,8 +19,8 @@ fi
 
 backup="$1"
 volume="$2"
-if [[ ! -f "$backup" ]]; then
-  echo "Backup file not found: $backup" >&2
+if [[ ! -f "$backup" || -L "$backup" ]]; then
+  echo "Backup must be a regular, non-symlink file: $backup" >&2
   exit 1
 fi
 if ! docker volume inspect "$volume" >/dev/null 2>&1; then
@@ -46,29 +46,31 @@ docker run --rm --network none --read-only --cap-drop ALL \
     exit 1
   }
 
-validate_archive='import sys, tarfile
+# Validate and extract in one pass into a disposable volume. This avoids
+# validating one decryption of the backup and extracting a second one.
+staging_volume="noscape-restore-$-$(date +%s)"
+if docker volume inspect "$staging_volume" >/dev/null 2>&1; then
+  echo "Refusing to reuse an existing staging volume." >&2
+  exit 1
+fi
+docker volume create "$staging_volume" >/dev/null
+cleanup() {
+  docker volume rm "$staging_volume" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+restore_archive='import os, sys, tarfile
+root = "/restore"
 count = 0
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
     for member in archive:
         if not (member.isdir() or member.isreg()):
             raise SystemExit("Backup contains a link or special file; refusing restore.")
-        tarfile.data_filter(member, "/restore")
+        safe_member = tarfile.data_filter(member, root)
+        archive.extract(safe_member, path=root, filter="data")
         count += 1
 if count == 0:
-    raise SystemExit("Backup archive is empty.")'
-echo "Validating encrypted backup archive..."
-age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup" | \
-  docker run --rm -i --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges python:3.13-alpine \
-    python -c "$validate_archive"
-
-restore_archive='import os, sys, tarfile
-root = "/restore"
-with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
-    for member in archive:
-        if not (member.isdir() or member.isreg()):
-            raise SystemExit("Backup contains a link or special file; refusing restore.")
-        archive.extract(member, path=root, filter="data")
+    raise SystemExit("Backup archive is empty.")
 for current, directories, files in os.walk(root, followlinks=False):
     os.chown(current, 10001, 10001)
     for name in directories + files:
@@ -76,10 +78,27 @@ for current, directories, files in os.walk(root, followlinks=False):
         if os.path.islink(path):
             raise SystemExit("Unexpected symbolic link after extraction.")
         os.chown(path, 10001, 10001)'
-echo "Restoring into empty Docker volume '$volume'..."
+echo "Validating and extracting encrypted backup into temporary staging volume..."
 age --decrypt --identity "$AGE_IDENTITY_FILE" "$backup" | \
   docker run --rm -i --network none --read-only --cap-drop ALL \
-    --security-opt no-new-privileges --volume "$volume:/restore" \
+    --security-opt no-new-privileges --volume "$staging_volume:/restore" \
     python:3.13-alpine python -c "$restore_archive"
+
+copy_archive='import os, shutil
+source = "/staging"
+target = "/restore"
+shutil.copytree(source, target, dirs_exist_ok=True, copy_function=shutil.copy2)
+for current, directories, files in os.walk(target, followlinks=False):
+    os.chown(current, 10001, 10001)
+    for name in directories + files:
+        path = os.path.join(current, name)
+        if os.path.islink(path):
+            raise SystemExit("Unexpected symbolic link while publishing restored data.")
+        os.chown(path, 10001, 10001)'
+echo "Publishing validated data into empty target volume '$volume'..."
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --volume "$staging_volume:/staging:ro" --volume "$volume:/restore" \
+  python:3.13-alpine python -c "$copy_archive"
 
 echo "Restore completed. Review the volume contents, then point Compose at '$volume' before starting the bot."
