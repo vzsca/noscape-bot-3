@@ -107,7 +107,10 @@ for current, directories, files in os.walk(target, followlinks=False):
             raise SystemExit("Unexpected symbolic link while publishing restored data.")
         os.chown(path, 10001, 10001)'
 echo "Publishing validated data into empty target volume '$volume'..."
-docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
+# The source may contain mode-0600 files owned by UID 10001, while the
+# fresh target volume is root-owned. DAC_OVERRIDE is needed only for this
+# controlled copy; CHOWN normalizes ownership for the application afterward.
+docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
   --security-opt no-new-privileges \
   --volume "$staging_volume:/staging:ro" --volume "$volume:/restore" \
   python:3.13-alpine python -c "$copy_archive"
