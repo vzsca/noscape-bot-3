@@ -36,16 +36,18 @@ def row(announcement_id, **extra):
 
 def run_poll(monkeypatch, cog, announcements):
     saved = {}
+    persisted = [dict(item) for item in announcements]
     monkeypatch.setattr(
         youtube_module.store,
         "load",
-        lambda: {"announcements": [dict(item) for item in announcements]},
+        lambda: {"announcements": [dict(item) for item in persisted]},
     )
 
     def transaction(mutator):
-        data = {"announcements": [dict(item) for item in announcements]}
+        data = {"announcements": [dict(item) for item in persisted]}
         mutator(data)
-        saved["data"] = data
+        persisted[:] = data["announcements"]
+        saved["data"] = {"announcements": [dict(item) for item in persisted]}
         return True, None
 
     monkeypatch.setattr(youtube_module.store, "transaction", transaction)
@@ -278,3 +280,46 @@ def test_recent_video_lookup_requests_bounded_playlist_window(monkeypatch):
     assert [item["video_id"] for item in videos] == ["new", "old"]
     assert api_get.await_args.args[2] == "youtube/v3/playlistItems"
     assert api_get.await_args.args[3]["maxResults"] == youtube_module.MAX_CATCHUP_VIDEOS
+
+
+
+def test_each_successful_catchup_send_is_persisted_before_the_next_send(monkeypatch):
+    cog = make_cog()
+    videos = [
+        {"video_id": "video-3", "title": "Third", "channel": "Creator", "url": "https://youtu.be/video-3"},
+        {"video_id": "video-2", "title": "Second", "channel": "Creator", "url": "https://youtu.be/video-2"},
+        {"video_id": "video-1", "title": "First", "channel": "Creator", "url": "https://youtu.be/video-1"},
+    ]
+    cog._get_recent_videos = AsyncMock(return_value=videos)
+    current_state = [row(1, youtube_channel_id="UC1", last_video_id="video-1")]
+    monkeypatch.setattr(
+        youtube_module.store,
+        "load",
+        lambda: {"announcements": [dict(current_state[0])]},
+    )
+
+    def transaction(mutator):
+        data = {"announcements": [dict(current_state[0])]}
+        mutator(data)
+        current_state[0] = data["announcements"][0]
+        return True, None
+
+    monkeypatch.setattr(youtube_module.store, "transaction", transaction)
+    monkeypatch.setattr(
+        youtube_module.integration_config,
+        "get_youtube_api_key",
+        lambda guild_id: "api-key-123",
+    )
+    sent = []
+
+    async def send(announcement, video):
+        if video["video_id"] == "video-3":
+            assert current_state[0]["last_video_id"] == "video-2"
+        sent.append(video["video_id"])
+        return True
+
+    cog._send_announcement = send
+    asyncio.run(YouTubeCog.youtube_task.coro(cog))
+
+    assert sent == ["video-2", "video-3"]
+    assert current_state[0]["last_video_id"] == "video-3"
