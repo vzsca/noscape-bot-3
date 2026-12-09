@@ -29,9 +29,10 @@ class FakeResponse:
 class FakeSession:
     """Records Helix calls; live maps login -> truthy marker."""
 
-    def __init__(self, live=None, status=200):
+    def __init__(self, live=None, status=200, stream_ids=None):
         self.live = live or {}
         self.status = status
+        self.stream_ids = stream_ids or {}
         self.get_calls = []
         self.post_calls = 0
 
@@ -43,7 +44,12 @@ class FakeSession:
         self.get_calls.append(params)
         logins = [value for key, value in params if key == "user_login"]
         data = [
-            {"user_login": login, "title": f"title {login}", "game_name": "game"}
+            {
+                "user_login": login,
+                "title": f"title {login}",
+                "game_name": "game",
+                "id": self.stream_ids.get(login),
+            }
             for login in logins
             if login in self.live
         ]
@@ -215,6 +221,7 @@ def test_going_offline_resets_state(monkeypatch):
     rows = [
         announcement(
             was_live=True,
+            stream_id="old-stream",
             discord_message_id=42,
             last_title="t",
             last_game="g",
@@ -225,7 +232,45 @@ def test_going_offline_resets_state(monkeypatch):
 
     item = saved["announcements"][0]
     assert item["was_live"] is False
+    assert item["stream_id"] is None
     assert item["discord_message_id"] is None
+
+
+def test_new_twitch_session_is_announced_after_bot_downtime(monkeypatch):
+    rows = [
+        announcement(
+            was_live=True,
+            stream_id="old-stream",
+            discord_message_id=42,
+            last_title="old title",
+            last_game="old game",
+        )
+    ]
+
+    cog, saved = run_poll(
+        monkeypatch,
+        rows,
+        FakeSession(live={"streamer": True}, stream_ids={"streamer": "new-stream"}),
+    )
+
+    cog._send_announcement.assert_awaited_once()
+    item = saved["announcements"][0]
+    assert item["was_live"] is True
+    assert item["stream_id"] == "new-stream"
+    assert item["discord_message_id"] == 555
+
+
+def test_legacy_live_announcement_adopts_stream_id_without_duplicate(monkeypatch):
+    rows = [announcement(was_live=True, discord_message_id=42)]
+
+    cog, saved = run_poll(
+        monkeypatch,
+        rows,
+        FakeSession(live={"streamer": True}, stream_ids={"streamer": "current-stream"}),
+    )
+
+    cog._send_announcement.assert_not_awaited()
+    assert saved["announcements"][0]["stream_id"] == "current-stream"
 
 
 def test_announcements_sharing_a_channel_use_a_single_lookup(monkeypatch):
