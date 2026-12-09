@@ -30,6 +30,10 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'docker volume inspect "$volume"' in script
     assert 'not os.listdir("/restore")' in script
     assert 'tarfile.data_filter(member, root)' in script
+    assert 'max_members = 10000' in script
+    assert 'max_file_bytes = 256 * 1024 * 1024' in script
+    assert 'max_total_bytes = 1024 * 1024 * 1024' in script
+    assert 'duplicate archive paths' in script
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
     # Restore runs with all capabilities dropped except CHOWN, which is
