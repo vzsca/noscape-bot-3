@@ -755,7 +755,7 @@ exit 2
             "-c",
             'staging_id="run-owner"; staging_volume="noscape-restore-test"; '
             + cleanup
-            + '; exit 7',
+            + '; trap cleanup EXIT; exit 7',
         ],
         env=env,
         capture_output=True,
