@@ -544,7 +544,7 @@ def test_twitch_state_is_checkpointed_before_next_announcement(monkeypatch):
         send_count["value"] += 1
         if send_count["value"] == 2:
             assert persisted[0]["was_live"] is True
-            assert persisted[0]["discord_message_id"] == 555
+            assert persisted[0]["discord_message_id"] == 556
         return SimpleNamespace(id=555 + send_count["value"])
 
     cog._send_announcement = send
