@@ -274,7 +274,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
         updates = {}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
-                item.get("type"), item.get("source_url"), item.get("channel_id")
+                item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
             )
             for item in announcements
         }
@@ -350,7 +350,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
                     key = (item.get("guild_id"), item.get("id"))
                     values = updates.get(key)
                     if values is None or (
-                        item.get("type"), item.get("source_url"), item.get("channel_id")
+                        item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
                     ) != expected_identity.get(key):
                         continue  # the announcement may have been deleted and its ID reused
                     item.update(values)
