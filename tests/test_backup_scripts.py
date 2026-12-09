@@ -43,6 +43,8 @@ set -eu
 printf '%s\\n' "$*" >> "$CALL_LOG"
 if [[ "$1" == "compose" && "$2" == "ps" ]]; then
   echo fake-container
+elif [[ "$1" == "compose" ]]; then
+  exit 0
 elif [[ "$1" == "inspect" ]]; then
   if [[ "$3" == *State.Running* ]]; then echo true; else echo fake-volume; fi
 elif [[ "$1" == "run" ]]; then
