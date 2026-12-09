@@ -25,9 +25,6 @@ intents = discord.Intents.default()
 intents.guilds = True
 intents.messages = True
 intents.message_content = True
-bot = commands.Bot(command_prefix=os.getenv("BOT_PREFIX", "n!").strip() or "n!", intents=intents, help_command=None)
-
-
 class NoscapeBot(commands.Bot):
     async def setup_hook(self):
         await super().setup_hook()
