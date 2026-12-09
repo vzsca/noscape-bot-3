@@ -291,12 +291,6 @@ def test_each_successful_catchup_send_is_persisted_before_the_next_send(monkeypa
         {"video_id": "video-1", "title": "First", "channel": "Creator", "url": "https://youtu.be/video-1"},
     ]
     cog._get_recent_videos = AsyncMock(return_value=videos)
-    persisted_markers = []
-
-    async def send(announcement, video):
-        persisted_markers.append(current_state[0]["last_video_id"])
-        return True
-
     current_state = [row(1, youtube_channel_id="UC1", last_video_id="video-1")]
     monkeypatch.setattr(
         youtube_module.store,
@@ -316,14 +310,16 @@ def test_each_successful_catchup_send_is_persisted_before_the_next_send(monkeypa
         "get_youtube_api_key",
         lambda guild_id: "api-key-123",
     )
+    sent = []
+
+    async def send(announcement, video):
+        if video["video_id"] == "video-3":
+            assert current_state[0]["last_video_id"] == "video-2"
+        sent.append(video["video_id"])
+        return True
+
     cog._send_announcement = send
-
-    async def checked_send(announcement, video):
-        result = await send(announcement, video)
-        assert current_state[0]["last_video_id"] == video["video_id"]
-        return result
-
-    cog._send_announcement = checked_send
     asyncio.run(YouTubeCog.youtube_task.coro(cog))
 
+    assert sent == ["video-2", "video-3"]
     assert current_state[0]["last_video_id"] == "video-3"
