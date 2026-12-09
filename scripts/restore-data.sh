@@ -119,16 +119,11 @@ if [[ -n "$attached_containers" ]]; then
   echo "Refusing to publish: target volume became attached to a container." >&2
   exit 1
 fi
-docker run --rm --network none --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --volume "$volume:/restore:ro" \
-  python:3.13-alpine python -c "$python_check" || {
-    echo "Target volume is no longer empty. No files were published." >&2
-    exit 1
-  }
-
 copy_archive='import os, shutil
 source = "/staging"
 target = "/restore"
+if os.listdir(target):
+    raise SystemExit("Target volume is no longer empty. No files were published.")
 shutil.copytree(source, target, dirs_exist_ok=True, copy_function=shutil.copy2)
 for current, directories, files in os.walk(target, followlinks=False):
     os.chown(current, 10001, 10001)
