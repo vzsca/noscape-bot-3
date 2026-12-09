@@ -131,3 +131,55 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
     )
     assert cog._send_announcement.await_count == 2
     assert transaction_calls == [True]
+
+
+
+def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._channel_cache = {}
+    cog._latest_cache = {}
+    cog._backoff_until = {}
+    announcement = {
+        "id": 1,
+        "guild_id": 100,
+        "type": "youtube",
+        "source_url": "https://www.youtube.com/@creator",
+        "youtube_channel_id": "UC123",
+        "last_video_id": "old",
+        "channel_id": 1001,
+        "message": "New: {title}",
+    }
+    monkeypatch.setattr(
+        "cogs.youtube.store.load",
+        lambda: {"announcements": [dict(announcement)]},
+    )
+    monkeypatch.setattr(
+        "cogs.youtube.integration_config.get_youtube_api_key",
+        lambda guild_id: "API_KEY",
+    )
+    monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(
+        cog,
+        "_get_latest_video",
+        AsyncMock(return_value={
+            "video_id": "new",
+            "channel": "Creator",
+            "title": "New video",
+            "url": "https://www.youtube.com/watch?v=new",
+        }),
+    )
+    monkeypatch.setattr(cog, "_send_announcement", AsyncMock(return_value=True))
+    saved = {}
+
+    def transaction(mutator):
+        replacement = dict(announcement, source_url="https://www.youtube.com/@replacement")
+        current = {"announcements": [replacement]}
+        mutator(current)
+        saved["item"] = current["announcements"][0]
+        return True, None
+
+    monkeypatch.setattr("cogs.youtube.store.transaction", transaction)
+    asyncio.run(cog._poll_youtube_announcements())
+
+    assert saved["item"]["source_url"] == "https://www.youtube.com/@replacement"
+    assert saved["item"]["last_video_id"] == "old"
