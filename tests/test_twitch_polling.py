@@ -64,6 +64,25 @@ def use_credentials(monkeypatch):
     )
 
 
+def test_stream_credentials_are_loaded_off_event_loop(monkeypatch):
+    import threading
+
+    loop_thread = threading.get_ident()
+    observed = []
+
+    def get_credentials(guild_id):
+        observed.append(threading.get_ident())
+        return CREDENTIALS
+
+    monkeypatch.setattr(integration_config, "get_twitch_credentials", get_credentials)
+    cog = make_cog()
+
+    asyncio.run(cog._get_streams(FakeSession(), 1, ["streamer"]))
+
+    assert observed
+    assert all(thread_id != loop_thread for thread_id in observed)
+
+
 def test_channels_are_checked_in_requests_of_at_most_100(monkeypatch):
     use_credentials(monkeypatch)
     cog = make_cog()
