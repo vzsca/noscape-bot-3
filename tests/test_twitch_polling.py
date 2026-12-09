@@ -343,3 +343,19 @@ def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatc
 
     assert session.post_calls == 2
     assert result["streamer"]["streamer"] == "streamer"
+
+
+def test_stale_poll_does_not_persist_state_after_message_template_edit(monkeypatch):
+    rows = [announcement(was_live=False, message="Old: {streamer}")]
+    cog, saved = run_poll(
+        monkeypatch,
+        rows,
+        FakeSession(live={"streamer": True}),
+        replacement={"message": "New: {streamer}"},
+    )
+
+    cog._send_announcement.assert_awaited_once()
+    item = saved["announcements"][0]
+    assert item["message"] == "New: {streamer}"
+    assert item["was_live"] is False
+    assert "discord_message_id" not in item
