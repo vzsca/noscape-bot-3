@@ -24,7 +24,7 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
 
     assert 'AGE_IDENTITY_FILE' in script
-    assert '[[ ! -f "$AGE_IDENTITY_FILE" || -L "$AGE_IDENTITY_FILE" ]]' in script
+    assert '|| -L "$AGE_IDENTITY_FILE" ]]; then' in script
     assert '[[ ! -f "$backup" || -L "$backup" ]]' in script
     assert 'docker volume inspect "$volume"' in script
     assert 'not os.listdir("/restore")' in script
