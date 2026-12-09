@@ -48,7 +48,11 @@ class TwitchCog(commands.Cog, name="Twitch"):
     def _extract_twitch_login(url):
         try:
             parsed = urlparse(url.strip())
-            host = parsed.netloc.lower().split(":")[0]
+            if parsed.username is not None or parsed.password is not None or parsed.port not in {None, 80, 443}:
+                return None
+            host = parsed.hostname
+            if not host:
+                return None
             if parsed.scheme not in {"http", "https"} or host not in {"twitch.tv", "www.twitch.tv"}:
                 return None
             login = parsed.path.strip("/").split("/")[0].lower()
