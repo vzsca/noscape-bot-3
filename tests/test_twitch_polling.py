@@ -55,6 +55,7 @@ def make_cog():
     cog._tokens = {}
     cog._stream_cache = {}
     cog._backoff_until = {}
+    cog._pending_state_updates = {}
     return cog
 
 
@@ -343,6 +344,39 @@ def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatc
 
     assert session.post_calls == 2
     assert result["streamer"]["streamer"] == "streamer"
+
+
+def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
+    use_credentials(monkeypatch)
+    rows = [announcement(was_live=False)]
+    persisted = {"announcements": [dict(item) for item in rows]}
+    writes = {"count": 0}
+    sends = AsyncMock(return_value=SimpleNamespace(id=777))
+
+    monkeypatch.setattr(twitch_module.store, "load", lambda: {
+        "announcements": [dict(item) for item in persisted["announcements"]]
+    })
+
+    def transaction(mutator):
+        writes["count"] += 1
+        if writes["count"] == 1:
+            return False, None
+        mutator(persisted)
+        return True, None
+
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+    cog = make_loop_cog(FakeSession(live={"streamer": True}))
+    cog._send_announcement = sends
+
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+    assert sends.await_count == 1
+    assert (7, 1) in cog._pending_state_updates
+
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+    assert sends.await_count == 1
+    assert persisted["announcements"][0]["was_live"] is True
+    assert persisted["announcements"][0]["discord_message_id"] == 777
+    assert cog._pending_state_updates == {}
 
 
 def test_stale_poll_does_not_persist_state_after_message_template_edit(monkeypatch):
