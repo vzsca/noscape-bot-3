@@ -27,7 +27,7 @@ def test_backup_script_encrypts_directly_and_restarts_running_bot():
 
 def _run_restore_archive(tmp_path: Path, members, *, max_file_bytes=None, max_total_bytes=None):
     script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
-    match = re.search(r"restore_archive='(.*?)'\\necho \\"Validating", script, re.DOTALL)
+    match = re.search(r"""restore_archive='(.*?)'\necho "Validating""", script, re.DOTALL)
     assert match, "restore archive program not found"
     source = match.group(1)
     target = tmp_path / "restore"
