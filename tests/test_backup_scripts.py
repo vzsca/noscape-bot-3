@@ -856,11 +856,19 @@ os.replace = _fail_second_replace""",
             "os.replace = _fail_second_replace",
             """os.replace = _fail_second_replace
 _real_rmtree = shutil.rmtree
+_real_unlink = os.unlink
+def _is_published_target(path):
+    return os.path.dirname(path) == target and not os.path.basename(path).startswith(".noscape-restore-")
 def _fail_rollback_rmtree(path, *args, **kwargs):
-    if os.path.dirname(path) == target and not os.path.basename(path).startswith(".noscape-restore-"):
+    if _is_published_target(path):
         raise OSError("simulated rollback cleanup failure")
     return _real_rmtree(path, *args, **kwargs)
-shutil.rmtree = _fail_rollback_rmtree""",
+def _fail_rollback_unlink(path, *args, **kwargs):
+    if _is_published_target(path):
+        raise OSError("simulated rollback cleanup failure")
+    return _real_unlink(path, *args, **kwargs)
+shutil.rmtree = _fail_rollback_rmtree
+os.unlink = _fail_rollback_unlink""",
         )
     result = subprocess.run(
         [sys.executable, "-c", source],
