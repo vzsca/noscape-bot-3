@@ -1,6 +1,7 @@
 """Persistent, guild-isolated storage for per-server API credentials."""
 
 import copy
+import errno
 import os
 import stat
 import threading
@@ -54,6 +55,10 @@ def _restrict_file_permissions() -> None:
     except FileNotFoundError:
         return
     except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise JsonStoreError(
+                f"Refusing to access API credentials through a symbolic link: {CONFIG_FILE}"
+            ) from exc
         raise JsonStoreError(f"Unable to restrict API credential file permissions: {CONFIG_FILE}") from exc
     finally:
         if fd is not None:
