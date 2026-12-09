@@ -333,7 +333,7 @@ def test_unauthorized_token_response_is_not_cached(monkeypatch):
 def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatch):
     use_credentials(monkeypatch)
     cog = make_cog()
-    session = FakeSession(status=401)
+    session = FakeSession(status=401, live={"streamer": True})
 
     assert asyncio.run(cog._get_streams(session, 1, ["streamer"])) == {}
     assert len(cog._tokens) == 0
