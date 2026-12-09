@@ -270,7 +270,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
         updates = {}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
-                item.get("type"), item.get("source_url"), item.get("channel_id")
+                item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
             )
             for item in announcements
         }
