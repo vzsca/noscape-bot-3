@@ -8,6 +8,7 @@ import discord
 from discord.ext import commands
 
 import announcement_store as store
+from announcement_runtime import is_current_announcement, operation_lock
 import integration_config
 from safe_json import JsonStoreError
 from discord_delivery import can_send_to_channel
@@ -188,11 +189,14 @@ class AnnonceCog(commands.Cog, name="Announcements"):
         test = getattr(cog, "test_announcement", None) if cog else None
         if not test:
             return await ctx.send("❌ The required integration is not loaded.")
-        try:
-            success = await test(announcement)
-        except Exception:
-            logger.exception("Announcement test failed for guild %s, announcement %s", ctx.guild.id, announcement_id)
-            success = False
+        async with operation_lock(self.bot, ctx.guild.id, announcement_id):
+            if not await is_current_announcement(announcement):
+                return await ctx.send(f"❌ Announcement `{announcement_id}` was changed or deleted.")
+            try:
+                success = await test(announcement)
+            except Exception:
+                logger.exception("Announcement test failed for guild %s, announcement %s", ctx.guild.id, announcement_id)
+                success = False
         await ctx.send("✅ Test announcement sent." if success else "❌ Unable to send the test announcement.")
 
     @commands.command(name="delete_annonce")
@@ -201,11 +205,12 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     async def delete_annonce(self, ctx, announcement_id: int):
         def remove_announcement(data):
             return store.remove(data, ctx.guild.id, announcement_id)
-        try:
-            saved, removed = await asyncio.to_thread(store.transaction, remove_announcement)
-        except JsonStoreError:
-            logger.exception("Could not delete announcement %s for guild %s", announcement_id, ctx.guild.id)
-            return await ctx.send("❌ Unable to update the announcement configuration safely.")
+        async with operation_lock(self.bot, ctx.guild.id, announcement_id):
+            try:
+                saved, removed = await asyncio.to_thread(store.transaction, remove_announcement)
+            except JsonStoreError:
+                logger.exception("Could not delete announcement %s for guild %s", announcement_id, ctx.guild.id)
+                return await ctx.send("❌ Unable to update the announcement configuration safely.")
         if not saved:
             return await ctx.send("❌ Failed to save the configuration.")
         if not removed:
