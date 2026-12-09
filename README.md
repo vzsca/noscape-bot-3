@@ -27,7 +27,7 @@ Commands require Discord administrator permissions. The bot needs the Message Co
 
 Required environment variable: `DISCORD_TOKEN`. Optional: `BOT_PREFIX` (default `n!`), `NOSCAPE_DATA_DIR` (default repository directory), and `NOSCAPE_LOG_FILE` (empty means stdout only).
 
-Twitch Client ID/Secret and YouTube Data API key are configured per Discord server with `set_api`; they are stored in the persistent data directory with restrictive file permissions on POSIX systems. Do not commit credentials.
+Twitch Client ID/Secret and YouTube Data API key are configured per Discord server with `set_api`; they are stored in the persistent data directory with restrictive file permissions on POSIX systems. **Credentials are stored as plaintext JSON at rest, not encrypted.** File permissions reduce exposure to other local users but do not protect secrets from a host administrator, a compromised container/host, or unprotected backups. Restrict access to `/data`, protect backups, never commit credentials, and rotate any key that may have been exposed.
 
 ## Local development
 
