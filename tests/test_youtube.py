@@ -131,7 +131,7 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
         "UC123",
     )
     assert cog._send_announcement.await_count == 2
-    assert transaction_calls == [True]
+    assert transaction_calls == [True, True]
 
 
 
