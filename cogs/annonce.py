@@ -116,6 +116,47 @@ class AnnonceCog(commands.Cog, name="Announcements"):
 
         await ctx.send(f"✅ Announcement `{announcement['id']}` created for **{ctx.guild.name}** in {target.mention}.")
 
+    @staticmethod
+    def _build_announcement_embeds(announcements, guild_name):
+        """Build bounded embeds that respect Discord's per-embed character limits."""
+        page_size = 5
+        page_count = max(1, (len(announcements) + page_size - 1) // page_size)
+        embeds = []
+
+        for page_index in range(page_count):
+            page = announcements[page_index * page_size:(page_index + 1) * page_size]
+            embed = discord.Embed(
+                title=f"📢 Announcements — {guild_name}",
+                description=f"**{len(announcements)}** configured on this server. Page {page_index + 1}/{page_count}.",
+                color=discord.Color.purple(),
+            )
+            for announcement in page:
+                announcement_id = announcement.get("id", "unknown")
+                announcement_type = str(announcement.get("type", "unknown")).capitalize()
+                channel_id = announcement.get("channel_id")
+                channel = f"<#{channel_id}>" if channel_id else "Unknown"
+                status = (
+                    "🟢 LIVE"
+                    if announcement.get("type") == "twitch" and announcement.get("was_live")
+                    else "🟢 Enabled"
+                )
+                source = str(announcement.get("source_url") or "Unknown")[:250]
+                message = str(announcement.get("message") or "No message")[:400]
+                value = (
+                    f"**Source:** {source}\n"
+                    f"**Channel:** {channel}\n"
+                    f"**Status:** {status}\n"
+                    f"**Message:** {message}"
+                )
+                embed.add_field(
+                    name=f"#{announcement_id} — {announcement_type}"[:256],
+                    value=value[:1024],
+                    inline=False,
+                )
+            embeds.append(embed)
+
+        return embeds
+
     @commands.command(name="annonces")
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
@@ -128,12 +169,8 @@ class AnnonceCog(commands.Cog, name="Announcements"):
         announcements = store.for_guild(data, ctx.guild.id)
         if not announcements:
             return await ctx.send("📭 No announcements are configured on this server.")
-        embed = discord.Embed(title=f"📢 Announcements — {ctx.guild.name}", description=f"**{len(announcements)}** configured on this server.", color=discord.Color.purple())
-        for announcement in announcements[:25]:
-            channel = f"<#{announcement.get('channel_id')}>" if announcement.get('channel_id') else "Unknown"
-            status = "🟢 LIVE" if announcement.get("type") == "twitch" and announcement.get("was_live") else "🟢 Enabled"
-            embed.add_field(name=f"#{announcement['id']} — {str(announcement.get('type', 'unknown')).capitalize()}", value=f"**Source:** {announcement.get('source_url', 'Unknown')}\n**Channel:** {channel}\n**Status:** {status}\n**Message:** {announcement.get('message', 'No message')}", inline=False)
-        await ctx.send(embed=embed)
+        for embed in self._build_announcement_embeds(announcements, ctx.guild.name):
+            await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="test_annonce")
     @commands.guild_only()
