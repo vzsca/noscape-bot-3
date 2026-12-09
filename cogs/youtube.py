@@ -338,7 +338,9 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                         count += 1
                 return count
 
-            store.transaction(apply_updates)
+            saved, _ = store.transaction(apply_updates)
+            if not saved:
+                logger.error("Could not persist YouTube announcement state updates.")
 
     @tasks.loop(seconds=POLL_INTERVAL_SECONDS)
     async def youtube_task(self):
