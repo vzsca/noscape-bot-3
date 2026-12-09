@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 import announcement_store as store
 import integration_config
+from discord_delivery import resolve_guild_channel
 
 logger = logging.getLogger("noscape-bot-3")
 CACHE_TTL = 300
@@ -187,13 +188,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
         if not channel_id or not guild_id or not template:
             return None
 
-        try:
-            channel = self.bot.get_channel(int(channel_id))
-        except (TypeError, ValueError):
-            return None
-
-        if channel is None or getattr(channel.guild, "id", None) != guild_id:
-            logger.warning("Blocked Twitch announcement with mismatched guild/channel.")
+        channel = await resolve_guild_channel(self.bot, guild_id, channel_id)
+        if channel is None:
             return None
 
         try:
@@ -201,8 +197,14 @@ class TwitchCog(commands.Cog, name="Twitch"):
                 self._format_message(template, stream_data),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            logger.warning("Failed to send Twitch announcement for guild %s.", guild_id)
+        except discord.Forbidden:
+            logger.warning("Missing permission to send Twitch announcement (guild=%s, channel=%s).", guild_id, channel_id)
+            return None
+        except discord.NotFound:
+            logger.warning("Twitch announcement channel disappeared (guild=%s, channel=%s).", guild_id, channel_id)
+            return None
+        except discord.HTTPException:
+            logger.warning("Discord rejected Twitch announcement (guild=%s, channel=%s).", guild_id, channel_id)
             return None
 
     async def _update_announcement_message(self, announcement, stream_data):
@@ -216,13 +218,8 @@ class TwitchCog(commands.Cog, name="Twitch"):
         if not message_id or not channel_id or not guild_id:
             return False
 
-        try:
-            channel = self.bot.get_channel(int(channel_id))
-        except (TypeError, ValueError):
-            return False
-
-        if channel is None or getattr(channel.guild, "id", None) != guild_id:
-            logger.warning("Blocked Twitch announcement update with mismatched guild/channel.")
+        channel = await resolve_guild_channel(self.bot, guild_id, channel_id)
+        if channel is None:
             return False
 
         try:

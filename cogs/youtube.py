@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 import announcement_store as store
 import integration_config
+from discord_delivery import resolve_guild_channel
 
 logger = logging.getLogger("noscape-bot-3")
 YOUTUBE_API_URL = "https://youtube.googleapis.com"
@@ -239,13 +240,8 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         if not channel_id or not guild_id or not message:
             return False
 
-        try:
-            channel = self.bot.get_channel(int(channel_id))
-        except (TypeError, ValueError):
-            return False
-
-        if channel is None or getattr(channel.guild, "id", None) != guild_id:
-            logger.warning("Blocked YouTube announcement with mismatched guild/channel.")
+        channel = await resolve_guild_channel(self.bot, guild_id, channel_id)
+        if channel is None:
             return False
 
         try:
@@ -254,8 +250,14 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return True
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            logger.warning("Failed to send YouTube announcement for guild %s.", guild_id)
+        except discord.Forbidden:
+            logger.warning("Missing permission to send YouTube announcement (guild=%s, channel=%s).", guild_id, channel_id)
+            return False
+        except discord.NotFound:
+            logger.warning("YouTube announcement channel disappeared (guild=%s, channel=%s).", guild_id, channel_id)
+            return False
+        except discord.HTTPException:
+            logger.warning("Discord rejected YouTube announcement (guild=%s, channel=%s).", guild_id, channel_id)
             return False
 
     async def test_announcement(self, announcement):

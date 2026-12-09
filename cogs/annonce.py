@@ -10,6 +10,7 @@ from discord.ext import commands
 import announcement_store as store
 import integration_config
 from safe_json import JsonStoreError
+from discord_delivery import can_send_to_channel
 
 logger = logging.getLogger("noscape-bot-3")
 
@@ -87,8 +88,12 @@ class AnnonceCog(commands.Cog, name="Announcements"):
 
         target = response.channel_mentions[0]
         me = ctx.guild.me
-        if me is None or not target.permissions_for(me).send_messages:
-            return await ctx.send("❌ I cannot send messages in that channel.")
+        if me is None or getattr(target.guild, "id", None) != ctx.guild.id:
+            return await ctx.send("❌ The selected channel does not belong to this server.")
+        if not can_send_to_channel(target, me):
+            return await ctx.send(
+                "❌ I need permission to view and send messages in that channel."
+            )
 
         def add_announcement(data):
             return store.add(data, {
