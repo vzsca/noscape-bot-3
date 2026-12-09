@@ -316,7 +316,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
             is_live = stream is not None
             announcement_key = (guild_id, announcement.get("id"))
 
-            current_stream_id = stream.get("stream_id")
+            current_stream_id = stream.get("stream_id") if is_live else None
             if "was_live" not in announcement or announcement.get("was_live") is None:
                 updates[announcement_key] = {
                     "was_live": is_live,
