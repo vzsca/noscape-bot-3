@@ -1,0 +1,235 @@
+"""Batching and failure handling of Twitch polling."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import integration_config
+from cogs import twitch as twitch_module
+from cogs.twitch import TwitchCog
+
+CREDENTIALS = ("client-id-123", "client-secret-123")
+
+
+class FakeResponse:
+    def __init__(self, status=200, payload=None):
+        self.status = status
+        self._payload = payload or {}
+
+    async def json(self):
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class FakeSession:
+    """Records Helix calls; live maps login -> truthy marker."""
+
+    def __init__(self, live=None, status=200):
+        self.live = live or {}
+        self.status = status
+        self.get_calls = []
+
+    def post(self, url, params=None):
+        return FakeResponse(200, {"access_token": "token", "expires_in": 3600})
+
+    def get(self, url, headers=None, params=None):
+        self.get_calls.append(params)
+        logins = [value for key, value in params if key == "user_login"]
+        data = [
+            {"user_login": login, "title": f"title {login}", "game_name": "game"}
+            for login in logins
+            if login in self.live
+        ]
+        return FakeResponse(self.status, {"data": data})
+
+
+def make_cog():
+    cog = TwitchCog.__new__(TwitchCog)
+    cog._tokens = {}
+    cog._stream_cache = {}
+    cog._backoff_until = {}
+    return cog
+
+
+def use_credentials(monkeypatch):
+    monkeypatch.setattr(
+        integration_config,
+        "get_twitch_credentials",
+        lambda guild_id: CREDENTIALS,
+    )
+
+
+def test_channels_are_checked_in_requests_of_at_most_100(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+    logins = [f"streamer{i}" for i in range(250)]
+    session = FakeSession(live={"streamer3": True, "streamer120": True, "streamer249": True})
+
+    result = asyncio.run(cog._get_streams(session, 1, logins))
+
+    sizes = [
+        sum(1 for key, _ in params if key == "user_login")
+        for params in session.get_calls
+    ]
+    assert sizes == [100, 100, 50]
+    assert len(result) == 250
+    assert {
+        login for login, stream in result.items() if stream
+    } == {"streamer3", "streamer120", "streamer249"}
+    assert result["streamer3"]["title"] == "title streamer3"
+    assert result["streamer4"] is None
+
+
+def test_fresh_results_are_served_from_cache(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+    session = FakeSession(live={"a": True})
+
+    asyncio.run(cog._get_streams(session, 1, ["a", "b"]))
+    again = asyncio.run(cog._get_streams(session, 1, ["a", "b"]))
+
+    assert len(session.get_calls) == 1
+    assert again["a"]["streamer"] == "a"
+    assert again["b"] is None
+
+
+def test_api_error_is_unknown_not_offline(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+
+    result = asyncio.run(cog._get_streams(FakeSession(status=500), 1, ["a", "b"]))
+
+    assert result == {}
+    assert cog._stream_cache == {}
+
+
+def test_rate_limit_backs_off_every_channel_for_that_credential(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+    session = FakeSession(status=429)
+
+    assert asyncio.run(cog._get_streams(session, 1, ["a"])) == {}
+    assert asyncio.run(cog._get_streams(session, 1, ["b"])) == {}
+    assert len(session.get_calls) == 1
+
+
+def make_loop_cog(session):
+    cog = make_cog()
+    cog._get_session = AsyncMock(return_value=session)
+    cog._send_announcement = AsyncMock(return_value=SimpleNamespace(id=555))
+    cog._update_announcement_message = AsyncMock(return_value=True)
+    return cog
+
+
+def run_poll(monkeypatch, announcements, session):
+    use_credentials(monkeypatch)
+    saved = {}
+
+    def transaction(mutator):
+        data = {"announcements": [dict(item) for item in announcements]}
+        mutator(data)
+        saved["data"] = data
+        return True, None
+
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [dict(item) for item in announcements]},
+    )
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+    cog = make_loop_cog(session)
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+    return cog, saved.get("data")
+
+
+def announcement(**extra):
+    base = {
+        "id": 1,
+        "guild_id": 7,
+        "type": "twitch",
+        "channel_id": 9,
+        "source_url": "https://twitch.tv/streamer",
+        "message": "{streamer} live",
+    }
+    base.update(extra)
+    return base
+
+
+def test_api_failure_does_not_reset_live_state_or_reannounce(monkeypatch):
+    rows = [
+        announcement(
+            was_live=True,
+            discord_message_id=42,
+            last_title="t",
+            last_game="g",
+        )
+    ]
+
+    cog, saved = run_poll(monkeypatch, rows, FakeSession(status=500))
+
+    assert saved is None
+    cog._send_announcement.assert_not_awaited()
+
+
+def test_going_live_announces_once_and_records_message(monkeypatch):
+    rows = [announcement(was_live=False)]
+
+    cog, saved = run_poll(monkeypatch, rows, FakeSession(live={"streamer": True}))
+
+    cog._send_announcement.assert_awaited_once()
+    item = saved["announcements"][0]
+    assert item["was_live"] is True
+    assert item["discord_message_id"] == 555
+
+
+def test_going_offline_resets_state(monkeypatch):
+    rows = [
+        announcement(
+            was_live=True,
+            discord_message_id=42,
+            last_title="t",
+            last_game="g",
+        )
+    ]
+
+    _, saved = run_poll(monkeypatch, rows, FakeSession(live={}))
+
+    item = saved["announcements"][0]
+    assert item["was_live"] is False
+    assert item["discord_message_id"] is None
+
+
+def test_announcements_sharing_a_channel_use_a_single_lookup(monkeypatch):
+    rows = [
+        announcement(id=1, was_live=False),
+        announcement(id=2, was_live=False),
+    ]
+    session = FakeSession(live={"streamer": True})
+
+    cog, _ = run_poll(monkeypatch, rows, session)
+
+    assert len(session.get_calls) == 1
+    assert cog._send_announcement.await_count == 2
+
+
+def test_same_credentials_across_guilds_share_a_batched_lookup(monkeypatch):
+    monkeypatch.setattr(
+        integration_config,
+        "get_twitch_credentials",
+        lambda guild_id: CREDENTIALS,
+    )
+    rows = [
+        announcement(id=1, guild_id=7, was_live=False),
+        announcement(id=2, guild_id=8, was_live=False),
+    ]
+    session = FakeSession(live={"streamer": True})
+
+    cog, _ = run_poll(monkeypatch, rows, session)
+
+    assert len(session.get_calls) == 1
+    assert cog._send_announcement.await_count == 2
