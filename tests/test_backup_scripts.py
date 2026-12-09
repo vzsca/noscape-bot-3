@@ -611,9 +611,9 @@ exit 3
 
 def _run_restore_publisher(tmp_path: Path, *, fail_after_first_move: bool = False):
     script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
-    start = script.index("copy_archive='") + len("copy_archive='")
-    end = script.index("'\necho \"Publishing\"", start)
-    source = script[start:end]
+    match = re.search(r"""copy_archive='(.*?)'\necho "Publishing""", script, re.DOTALL)
+    assert match, "restore publisher program not found"
+    source = match.group(1)
     staging = tmp_path / "staging"
     target = tmp_path / "target"
     staging.mkdir()
