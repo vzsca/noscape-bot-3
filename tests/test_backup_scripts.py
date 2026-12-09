@@ -118,3 +118,24 @@ def test_backup_restarts_bot_and_removes_temp_data_when_encryption_fails(tmp_pat
     assert "compose stop bot" in calls
     assert "compose start bot" in calls
     assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
+
+
+
+def test_backup_refuses_existing_output_without_stopping_bot(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    output.write_bytes(b"keep existing backup")
+    env = _install_fake_backup_tools(tmp_path)
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert output.read_bytes() == b"keep existing backup"
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" not in calls
