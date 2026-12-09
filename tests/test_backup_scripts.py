@@ -1,5 +1,8 @@
 """Operational backup scripts must preserve the encrypted, isolated restore flow."""
 
+import os
+import stat
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,3 +30,91 @@ def test_restore_script_requires_new_empty_volume_and_safe_regular_files():
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
     assert 'Refusing to restore into the volume currently mounted by the bot.' in script
+
+
+
+def _install_fake_backup_tools(tmp_path: Path, *, fail_age: bool = False) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+set -eu
+printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ "$1" == "compose" && "$2" == "ps" ]]; then
+  echo fake-container
+elif [[ "$1" == "inspect" ]]; then
+  if [[ "$3" == *State.Running* ]]; then echo true; else echo fake-volume; fi
+elif [[ "$1" == "run" ]]; then
+  printf 'encrypted-source-data'
+else
+  exit 2
+fi
+""",
+        encoding="utf-8",
+    )
+    age = bin_dir / "age"
+    age.write_text(
+        """#!/usr/bin/env bash
+set -eu
+output=""
+while (($#)); do
+  if [[ "$1" == "--output" ]]; then output="$2"; shift 2; else shift; fi
+done
+[[ -n "$output" ]]
+[[ ! -e "$output" ]] || exit 23
+"""
+        + ("cat >/dev/null; exit 9\n" if fail_age else 'cat > "$output"\n'),
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    age.chmod(0o755)
+    return {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CALL_LOG": str(tmp_path / "calls.log"),
+        "AGE_RECIPIENT": "age1testrecipient",
+    }
+
+
+def test_backup_creates_age_output_at_a_nonexistent_path_and_restarts_bot(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert output.read_bytes() == b"encrypted-source-data"
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" in calls
+    assert "compose start bot" in calls
+    assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
+
+
+def test_backup_restarts_bot_and_removes_temp_data_when_encryption_fails(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path, fail_age=True)
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert not output.exists()
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" in calls
+    assert "compose start bot" in calls
+    assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
