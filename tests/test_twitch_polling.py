@@ -343,3 +343,34 @@ def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatc
 
     assert session.post_calls == 2
     assert result["streamer"]["streamer"] == "streamer"
+
+
+def test_successful_twitch_send_with_failed_persistence_is_retried(monkeypatch):
+    use_credentials(monkeypatch)
+    persisted = [announcement(was_live=False)]
+    sends = []
+
+    async def send(item, stream):
+        sends.append(item["id"])
+        return SimpleNamespace(id=900 + len(sends))
+
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [dict(persisted[0])]},
+    )
+    monkeypatch.setattr(
+        twitch_module.store,
+        "transaction",
+        lambda mutator: (False, None),
+    )
+
+    for _ in range(2):
+        cog = make_loop_cog(FakeSession(live={"streamer": True}))
+        cog._send_announcement = AsyncMock(side_effect=send)
+        asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    # The state write failed, so the persisted state still says "not live".
+    # The next poll retries; a duplicate is possible after a successful send.
+    assert sends == [1, 1]
+    assert persisted[0]["was_live"] is False
