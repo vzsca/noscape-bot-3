@@ -31,6 +31,8 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         # announcements never trigger one API request per guild.
         self._latest_cache = {}
         self._backoff_until = {}
+        # Retry state persistence without repeating a Discord send in this process.
+        self._pending_state_updates = {}
         self._session = None
         self.youtube_task.start()
 
@@ -278,7 +280,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             return
 
         session = await self._get_session()
-        updates = {}
+        updates = {key: dict(value) for key, value in self._pending_state_updates.items()}
         expected_identity = {
             (int(item["guild_id"]), item.get("id")): (
                 item.get("type"), item.get("source_url"), item.get("channel_id"), item.get("message")
@@ -296,6 +298,8 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         resolve_keys = {}
         for announcement in announcements:
             guild_id = int(announcement["guild_id"])
+            if (guild_id, announcement.get("id")) in updates:
+                continue  # retry persistence first; do not repeat an already-sent announcement
             api_key = await asyncio.to_thread(integration_config.get_youtube_api_key, guild_id)
             if not api_key:
                 continue
@@ -360,6 +364,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                     updates.setdefault(announcement_key, {})["last_video_id"] = video["video_id"]
 
         if updates:
+            self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
 
             def apply_updates(current):
                 count = 0
@@ -375,7 +380,10 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
             saved, _ = await asyncio.to_thread(store.transaction, apply_updates)
             if not saved:
-                logger.error("Could not persist YouTube announcement state updates.")
+                logger.error("Could not persist YouTube announcement state updates; retaining them for retry.")
+            else:
+                for key in updates:
+                    self._pending_state_updates.pop(key, None)
 
     @tasks.loop(seconds=POLL_INTERVAL_SECONDS)
     async def youtube_task(self):
