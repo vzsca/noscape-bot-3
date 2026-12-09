@@ -36,3 +36,15 @@ async def resolve_guild_channel(bot, guild_id, channel_id):
         )
         return None
     return channel
+
+
+def can_send_to_channel(channel, member):
+    """Check visibility and the correct send permission for text channels or threads."""
+    if member is None:
+        return False
+    permissions = channel.permissions_for(member)
+    if not permissions.view_channel:
+        return False
+    if isinstance(channel, discord.Thread):
+        return permissions.send_messages_in_threads
+    return permissions.send_messages
