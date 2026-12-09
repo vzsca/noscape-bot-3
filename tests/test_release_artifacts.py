@@ -1,7 +1,6 @@
 """Release artifact consistency and container hardening checks."""
 
 import json
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +10,9 @@ def test_noscape_manifest_has_consistent_release_identity():
     manifest = json.loads((ROOT / "noscape-manifest.json").read_text(encoding="utf-8"))
     version = manifest["version"]
 
-    assert re.fullmatch(r"(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)", version)
+    parts = version.split(".")
+    assert len(parts) == 3
+    assert all(part.isdigit() and (part == "0" or not part.startswith("0")) for part in parts)
     assert manifest["manifest_version"] == 1
     assert manifest["bot_id"] == "noscape-bot-3"
     assert manifest["release_repository"] == "vzsca/noscape-bot-3"
