@@ -42,3 +42,41 @@ def test_existing_credentials_file_permissions_are_restricted(tmp_path, monkeypa
     monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
     assert api_credentials.get(1, "youtube")["api_key"] == "test-key"
     assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
+
+
+
+def test_credentials_store_rejects_symlink_on_read(tmp_path, monkeypatch):
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    target = tmp_path / "outside.json"
+    target.write_text('{"1": {"youtube": {"api_key": "secret"}}}', encoding="utf-8")
+    config_file = tmp_path / "api_credentials.json"
+    try:
+        config_file.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are unavailable on this platform")
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+
+    with pytest.raises(JsonStoreError, match="symbolic link"):
+        api_credentials.get(1, "youtube")
+
+
+def test_credentials_store_rejects_symlink_on_write(tmp_path, monkeypatch):
+    import pytest
+
+    from safe_json import JsonStoreError
+
+    target = tmp_path / "outside.json"
+    target.write_text("{}", encoding="utf-8")
+    config_file = tmp_path / "api_credentials.json"
+    try:
+        config_file.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are unavailable on this platform")
+    monkeypatch.setattr(api_credentials, "CONFIG_FILE", config_file)
+
+    with pytest.raises(JsonStoreError, match="symbolic link"):
+        api_credentials.set_credentials(1, "youtube", {"api_key": "secret"})
+    assert target.read_text(encoding="utf-8") == "{}"
