@@ -43,3 +43,56 @@ def test_announcement_setup_rejects_parallel_sessions_for_same_user():
     assert command._max_concurrency.number == 1
     assert command._max_concurrency.per is commands.BucketType.user
     assert command._max_concurrency.wait is False
+
+
+
+def test_api_configuration_view_is_bound_to_original_guild_and_admin():
+    from cogs.api_config import OpenAPIView, TwitchAPIView
+
+    view = OpenAPIView(guild_id=10, author_id=20, modal=TwitchAPIView(10, 20))
+
+    assert view.guild_id == 10
+    assert view.author_id == 20
+    assert not _is_authorized(interaction(guild_id=11), view.guild_id, view.author_id)
+    assert not _is_authorized(interaction(administrator=False), view.guild_id, view.author_id)
+
+
+def test_api_configuration_view_disables_button_after_timeout():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from cogs.api_config import OpenAPIView, TwitchAPIView
+
+    view = OpenAPIView(guild_id=10, author_id=20, modal=TwitchAPIView(10, 20))
+    message = SimpleNamespace(edit=AsyncMock())
+    view.message = message
+
+    asyncio.run(view.on_timeout())
+
+    assert all(item.disabled for item in view.children)
+    message.edit.assert_awaited_once_with(view=view)
+
+
+def test_api_status_handles_unreadable_credentials_without_leaking_details(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from cogs import api_config
+
+    def fail(_guild_id):
+        raise RuntimeError("sensitive storage detail")
+
+    monkeypatch.setattr(api_config.integration_config, "get_twitch_credentials", fail)
+    monkeypatch.setattr(api_config.integration_config, "get_youtube_api_key", fail)
+
+    ctx = SimpleNamespace(
+        guild=SimpleNamespace(id=10),
+        send=AsyncMock(),
+    )
+    cog = api_config.APIConfigCog(bot=SimpleNamespace())
+
+    asyncio.run(api_config.APIConfigCog.api_status.callback(cog, ctx))
+
+    ctx.send.assert_awaited_once_with(
+        "❌ Unable to read this server's API configuration safely."
+    )
