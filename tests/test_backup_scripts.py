@@ -767,6 +767,37 @@ exit 2
     assert "could not remove this run's plaintext restore staging volume" in result.stderr
 
 
+def test_restore_reports_unverifiable_staging_volume_cleanup(tmp_path):
+    script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
+    match = re.search(r"""cleanup\(\) \{.*?\n\}\ntrap cleanup EXIT""", script, re.DOTALL)
+    assert match, "restore cleanup trap not found"
+    cleanup = match.group(0).replace("\ntrap cleanup EXIT", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text("#!/usr/bin/env bash\nexit 23\n", encoding="utf-8")
+    docker.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'staging_id="run-owner"; staging_volume="noscape-restore-test"; '
+            + cleanup
+            + '; cleanup; exit 0',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "could not verify cleanup of the plaintext restore staging volume" in result.stderr
+
+
 def _run_restore_publisher(
     tmp_path: Path,
     *,
