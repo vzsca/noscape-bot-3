@@ -72,6 +72,7 @@ The announcement pollers use persisted state to resume after ordinary API or Dis
 
 - Twitch records each confirmed state transition immediately after the corresponding send or message edit succeeds.
 - YouTube records each upload immediately after its announcement succeeds. It checks at most the 10 most recent uploads per channel and announces unseen uploads oldest-first.
+- YouTube API quota/permission responses, rate limits, transient HTTP errors, and transport failures trigger a per-API-key cooldown to avoid repeatedly hitting an unhealthy endpoint.
 - A newly configured YouTube announcement stores the current latest upload as its baseline; it does not replay the channel's existing upload history.
 - If a state write fails while the bot is running, the poller retains the update in memory and retries the write on a later poll. It does not intentionally repeat the acknowledged operation while that pending update remains in memory.
 - Pending updates are not a durable outbox. If the process stops after Discord accepts a message but before the corresponding local state write succeeds, the operation may be repeated after restart. Delivery is therefore not exactly-once.
