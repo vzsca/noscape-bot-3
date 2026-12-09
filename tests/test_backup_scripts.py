@@ -366,6 +366,7 @@ printf 'ciphertext'
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "CALL_LOG": str(call_log),
+        "OWNER_FILE": str(tmp_path / "staging-owner"),
         "AGE_IDENTITY_FILE": str(identity),
     }
 
