@@ -71,7 +71,7 @@ def test_same_source_is_resolved_and_fetched_once(monkeypatch):
     )
     data = run_poll(monkeypatch, cog, [row(1), row(2), row(3)])
     cog._resolve_channel_id.assert_awaited_once()
-    cog._get_latest_video.assert_awaited_once()
+    cog._get_recent_videos.assert_awaited_once()
     assert all(item["youtube_channel_id"] == "UC1" for item in data["announcements"])
     assert all(item["last_video_id"] == "new" for item in data["announcements"])
 
@@ -92,7 +92,7 @@ def test_latest_video_lookups_are_concurrent_and_bounded(monkeypatch):
             "url": "https://youtu.be/new",
         }]
 
-    cog._get_latest_video = slow_video
+    cog._get_recent_videos = slow_video
     rows = [row(i, youtube_channel_id=f"UC{i}") for i in range(12)]
     run_poll(monkeypatch, cog, rows)
     assert 1 < state["peak"] <= youtube_module.MAX_CONCURRENT_API_CALLS
@@ -111,7 +111,7 @@ def test_one_channel_failure_does_not_block_other_channels(monkeypatch):
             "url": "https://youtu.be/new",
         }]
 
-    cog._get_latest_video = fetch_video
+    cog._get_recent_videos = fetch_video
     data = run_poll(
         monkeypatch,
         cog,
@@ -137,7 +137,7 @@ def test_channel_resolution_cancellation_is_propagated(monkeypatch):
 
 def test_latest_video_cancellation_is_propagated(monkeypatch):
     cog = make_cog()
-    cog._get_latest_video = AsyncMock(side_effect=asyncio.CancelledError())
+    cog._get_recent_videos = AsyncMock(side_effect=asyncio.CancelledError())
     monkeypatch.setattr(
         youtube_module.store,
         "load",
@@ -161,7 +161,7 @@ def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
         "channel": "Creator",
         "url": "https://youtu.be/new-video",
     }]
-    cog._get_latest_video = AsyncMock(return_value=video)
+    cog._get_recent_videos = AsyncMock(return_value=video)
     cog._send_announcement = AsyncMock(return_value=True)
     persisted = [row(1, youtube_channel_id="UC1", last_video_id="old")]
     writes = {"count": 0}
