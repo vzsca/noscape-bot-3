@@ -72,14 +72,31 @@ fi
 
 restore_archive='import os, sys, tarfile
 root = "/restore"
+max_members = 10000
+max_file_bytes = 256 * 1024 * 1024
+max_total_bytes = 1024 * 1024 * 1024
 count = 0
+total_bytes = 0
+seen_paths = set()
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
     for member in archive:
+        count += 1
+        if count > max_members:
+            raise SystemExit("Backup contains too many archive entries.")
         if not (member.isdir() or member.isreg()):
             raise SystemExit("Backup contains a link or special file; refusing restore.")
+        normalized = os.path.normpath(member.name)
+        if normalized in seen_paths:
+            raise SystemExit("Backup contains duplicate archive paths.")
+        seen_paths.add(normalized)
+        if member.isreg():
+            if member.size < 0 or member.size > max_file_bytes:
+                raise SystemExit("Backup contains a file exceeding the restore size limit.")
+            total_bytes += member.size
+            if total_bytes > max_total_bytes:
+                raise SystemExit("Backup exceeds the total restore size limit.")
         safe_member = tarfile.data_filter(member, root)
         archive.extract(safe_member, path=root, filter="data")
-        count += 1
 if count == 0:
     raise SystemExit("Backup archive is empty.")
 for current, directories, files in os.walk(root, followlinks=False):
