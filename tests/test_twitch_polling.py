@@ -380,6 +380,7 @@ def test_failed_discord_announcement_does_not_mark_stream_as_live(monkeypatch):
 
 
 def test_failed_twitch_message_edit_does_not_advance_last_metadata(monkeypatch):
+    use_credentials(monkeypatch)
     row = announcement(
         was_live=True,
         discord_message_id=42,
