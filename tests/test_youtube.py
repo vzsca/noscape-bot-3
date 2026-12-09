@@ -359,3 +359,31 @@ def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
     assert result == (None, None)
     assert "API_KEY" not in cog._backoff_until
     assert session.calls == 1
+
+
+def test_successful_youtube_send_with_failed_persistence_is_retried(monkeypatch):
+    persisted = [_youtube_announcement()]
+    video = {
+        "video_id": "new-video",
+        "channel": "Creator",
+        "title": "New video",
+        "url": "https://www.youtube.com/watch?v=new-video",
+    }
+    cog = _youtube_poll_fixture(monkeypatch, persisted, video)
+    sends = []
+
+    async def send(item, data):
+        sends.append(data["video_id"])
+        return True
+
+    cog._send_announcement = AsyncMock(side_effect=send)
+    monkeypatch.setattr("cogs.youtube.store.transaction", lambda mutator: (False, None))
+
+    for _ in range(2):
+        awaitable = cog._poll_youtube_announcements()
+        import asyncio
+        asyncio.run(awaitable)
+
+    # The state write failed, so the old video ID remains and is retried.
+    assert sends == ["new-video", "new-video"]
+    assert persisted[0]["last_video_id"] == "previous"
