@@ -54,7 +54,7 @@ The Compose service uses a persistent named volume, a read-only container filesy
 
 Noscape Launcher installs the image from GHCR using `noscape-manifest.json`. The manifest and Compose image version must be updated together for each release.
 
-See [the release checklist](docs/RELEASE-CHECKLIST.md) before publishing a version. Automated tests do not replace live Discord, Twitch and YouTube acceptance checks.
+See [the release checklist](docs/RELEASE-CHECKLIST.md) before publishing a version. Operators can use the [encrypted backup and restore runbook](docs/OPERATIONS.md) for persistent data recovery. Automated tests do not replace live Discord, Twitch and YouTube acceptance checks.
 
 ## Persistent data, backups and recovery
 
