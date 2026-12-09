@@ -92,7 +92,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
 
     async def _get_streams(self, session, guild_id, logins):
         """Fetch live status in batches; missing keys mean the API could not verify them."""
-        credentials = integration_config.get_twitch_credentials(guild_id)
+        credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
         if not credentials:
             return {}
         client_id, client_secret = credentials
