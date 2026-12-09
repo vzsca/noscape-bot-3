@@ -31,6 +31,9 @@ def test_restore_script_validates_once_in_staging_before_publishing():
     assert 'tarfile.data_filter(member, root)' in script
     assert 'member.isdir() or member.isreg()' in script
     assert 'os.chown(path, 10001, 10001)' in script
+    # Restore runs with all capabilities dropped except CHOWN, which is
+    # required for the explicit UID/GID normalization performed in Python.
+    assert script.count('--cap-drop ALL --cap-add CHOWN') == 2
     assert 'Refusing to restore into a volume attached to a container.' in script
     assert 'docker ps --all --quiet --filter "volume=$volume"' in script
     assert 'docker volume create --label "com.noscape.restore.owner=$staging_id" "$staging_volume"' in script
