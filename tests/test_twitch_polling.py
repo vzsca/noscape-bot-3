@@ -270,3 +270,58 @@ def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
     assert item["source_url"] == "https://twitch.tv/another-streamer"
     assert item["was_live"] is False
     assert "discord_message_id" not in item
+
+
+
+def test_first_observed_live_stream_is_baselined_without_announcement(monkeypatch):
+    rows = [announcement()]
+
+    cog, saved = run_poll(monkeypatch, rows, FakeSession(live={"streamer": True}))
+
+    cog._send_announcement.assert_not_awaited()
+    item = saved["announcements"][0]
+    assert item["was_live"] is True
+    assert "discord_message_id" not in item
+
+
+def test_persisted_live_state_prevents_duplicate_after_restart(monkeypatch):
+    use_credentials(monkeypatch)
+    persisted = [announcement(was_live=False)]
+    sends = []
+
+    async def send(item, stream):
+        sends.append(item["id"])
+        return SimpleNamespace(id=900 + len(sends))
+
+    monkeypatch.setattr(TwitchCog, "_send_announcement", send)
+
+    def transaction(mutator):
+        data = {"announcements": [dict(item) for item in persisted]}
+        mutator(data)
+        persisted[:] = data["announcements"]
+        return True, None
+
+    monkeypatch.setattr(twitch_module.store, "load", lambda: {
+        "announcements": [dict(item) for item in persisted]
+    })
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+
+    for _ in range(2):
+        cog = make_loop_cog(FakeSession(live={"streamer": True}))
+        cog._send_announcement = AsyncMock(side_effect=send)
+        asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    assert sends == [1]
+    assert persisted[0]["was_live"] is True
+    assert persisted[0]["discord_message_id"] == 901
+
+
+def test_unauthorized_token_response_is_not_cached(monkeypatch):
+    use_credentials(monkeypatch)
+    cog = make_cog()
+    session = FakeSession(status=401)
+
+    result = asyncio.run(cog._get_streams(session, 1, ["streamer"]))
+
+    assert result == {}
+    assert cog._stream_cache == {}
