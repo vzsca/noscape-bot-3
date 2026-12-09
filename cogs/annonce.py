@@ -87,8 +87,22 @@ class AnnonceCog(commands.Cog, name="Announcements"):
 
         target = response.channel_mentions[0]
         me = ctx.guild.me
-        if me is None or not target.permissions_for(me).send_messages:
-            return await ctx.send("❌ I cannot send messages in that channel.")
+        if me is None or getattr(target.guild, "id", None) != ctx.guild.id:
+            return await ctx.send("❌ The selected channel does not belong to this server.")
+        permissions = target.permissions_for(me) if me is not None else None
+        can_send = bool(
+            permissions
+            and permissions.view_channel
+            and (
+                permissions.send_messages_in_threads
+                if isinstance(target, discord.Thread)
+                else permissions.send_messages
+            )
+        )
+        if not can_send:
+            return await ctx.send(
+                "❌ I need permission to view and send messages in that channel."
+            )
 
         def add_announcement(data):
             return store.add(data, {
