@@ -676,6 +676,97 @@ exit 3
     assert " run " not in f" {calls} "
 
 
+def test_restore_reports_plaintext_staging_volume_cleanup_failure(tmp_path):
+    script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
+    match = re.search(r"""cleanup\(\) \{.*?\n\}\ntrap cleanup EXIT""", script, re.DOTALL)
+    assert match, "restore cleanup trap not found"
+    cleanup = match.group(0).replace("\ntrap cleanup EXIT", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
+  echo "$STAGING_ID"
+elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
+  exit 23
+else
+  exit 2
+fi
+""",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "STAGING_ID": "run-owner",
+    }
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'staging_id="run-owner"; staging_volume="noscape-restore-test"; '
+            + cleanup
+            + '; exit 0',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "could not remove this run's plaintext restore staging volume" in result.stderr
+
+
+def test_restore_cleanup_preserves_original_failure_status(tmp_path):
+    script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
+    match = re.search(r"""cleanup\(\) \{.*?\n\}\ntrap cleanup EXIT""", script, re.DOTALL)
+    assert match, "restore cleanup trap not found"
+    cleanup = match.group(0).replace("\ntrap cleanup EXIT", "")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+if [[ "$1" == "volume" && "$2" == "inspect" ]]; then
+  echo "$STAGING_ID"
+elif [[ "$1" == "volume" && "$2" == "rm" ]]; then
+  exit 23
+fi
+exit 2
+""",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "STAGING_ID": "run-owner",
+    }
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'staging_id="run-owner"; staging_volume="noscape-restore-test"; '
+            + cleanup
+            + '; exit 7',
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 7
+    assert "could not remove this run's plaintext restore staging volume" in result.stderr
+
+
 def _run_restore_publisher(
     tmp_path: Path,
     *,
