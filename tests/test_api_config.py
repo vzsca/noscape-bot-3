@@ -31,3 +31,15 @@ def test_api_modal_rejects_user_without_admin_permission():
 
 def test_api_modal_rejects_dm_interaction():
     assert not _is_authorized(interaction(guild_id=None), guild_id=10, author_id=20)
+
+
+def test_announcement_setup_rejects_parallel_sessions_for_same_user():
+    from discord.ext import commands
+
+    from cogs.annonce import AnnonceCog
+
+    command = AnnonceCog.create_annonce
+    assert command._max_concurrency is not None
+    assert command._max_concurrency.number == 1
+    assert command._max_concurrency.per is commands.BucketType.user
+    assert command._max_concurrency.wait is False
