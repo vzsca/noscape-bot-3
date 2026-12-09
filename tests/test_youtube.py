@@ -420,5 +420,6 @@ def test_successful_youtube_send_with_failed_persistence_is_retried(monkeypatch)
     for _ in range(2):
         asyncio.run(cog._poll_youtube_announcements())
 
-    assert sends == ["new-video", "new-video"]
+    assert sends == ["new-video"]
     assert persisted[0]["last_video_id"] == "previous"
+    assert cog._pending_state_updates[(7, 1)]["last_video_id"] == "new-video"
