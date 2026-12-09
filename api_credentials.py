@@ -59,8 +59,9 @@ def _read_file() -> dict[str, dict[str, dict[str, str]]]:
                 raise JsonStoreError(
                     f"Invalid {platform!r} credential record for guild {guild_id}: {CONFIG_FILE}"
                 )
-            if not all(
-                isinstance(key, str) and isinstance(value, str) and value
+            expected_keys = {"client_id", "client_secret"} if platform == "twitch" else {"api_key"}
+            if set(credentials) != expected_keys or not all(
+                isinstance(key, str) and isinstance(value, str) and value.strip()
                 for key, value in credentials.items()
             ):
                 raise JsonStoreError(
