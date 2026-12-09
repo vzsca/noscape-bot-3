@@ -63,7 +63,11 @@ class YouTubeCog(commands.Cog, name="YouTube"):
     def _extract_identifier(url):
         try:
             p = urlparse(url.strip())
-            if p.scheme not in {"http", "https"} or p.netloc.lower().split(":")[0] not in {
+            if p.scheme not in {"http", "https"}:
+                return None
+            if p.username is not None or p.password is not None or p.port not in {None, 80, 443}:
+                return None
+            if p.hostname not in {
                 "youtube.com",
                 "www.youtube.com",
                 "m.youtube.com",
