@@ -9,6 +9,7 @@ from discord.ext import commands
 
 import announcement_store as store
 import integration_config
+from safe_json import JsonStoreError
 
 logger = logging.getLogger("noscape-bot-3")
 
@@ -48,7 +49,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
         platform = self._detect_platform(source_url)
         if not platform:
             return await ctx.send("❌ Unsupported Twitch/YouTube URL.")
-        configured = await asyncio.to_thread(integration_config.is_configured, ctx.guild.id, platform)
+        try:
+            configured = await asyncio.to_thread(integration_config.is_configured, ctx.guild.id, platform)
+        except JsonStoreError:
+            logger.exception("Could not read API configuration for guild %s", ctx.guild.id)
+            return await ctx.send("❌ Unable to read this server's API configuration safely.")
         if not configured:
             return await ctx.send(
                 f"❌ No valid **{platform}** API is configured for this server. "
@@ -101,7 +106,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def annonces(self, ctx):
-        data = await asyncio.to_thread(store.load)
+        try:
+            data = await asyncio.to_thread(store.load)
+        except JsonStoreError:
+            logger.exception("Could not load announcements for guild %s", ctx.guild.id)
+            return await ctx.send("❌ Unable to read the announcement configuration safely.")
         announcements = store.for_guild(data, ctx.guild.id)
         if not announcements:
             return await ctx.send("📭 No announcements are configured on this server.")
@@ -116,7 +125,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def test_annonce(self, ctx, announcement_id: int):
-        data = await asyncio.to_thread(store.load)
+        try:
+            data = await asyncio.to_thread(store.load)
+        except JsonStoreError:
+            logger.exception("Could not load announcement %s for guild %s", announcement_id, ctx.guild.id)
+            return await ctx.send("❌ Unable to read the announcement configuration safely.")
         announcement = store.find(data, ctx.guild.id, announcement_id)
         if not announcement:
             return await ctx.send(f"❌ Announcement `{announcement_id}` not found on this server.")
@@ -137,7 +150,11 @@ class AnnonceCog(commands.Cog, name="Announcements"):
     async def delete_annonce(self, ctx, announcement_id: int):
         def remove_announcement(data):
             return store.remove(data, ctx.guild.id, announcement_id)
-        saved, removed = await asyncio.to_thread(store.transaction, remove_announcement)
+        try:
+            saved, removed = await asyncio.to_thread(store.transaction, remove_announcement)
+        except JsonStoreError:
+            logger.exception("Could not delete announcement %s for guild %s", announcement_id, ctx.guild.id)
+            return await ctx.send("❌ Unable to update the announcement configuration safely.")
         if not saved:
             return await ctx.send("❌ Failed to save the configuration.")
         if not removed:
