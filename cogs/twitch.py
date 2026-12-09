@@ -281,6 +281,36 @@ class TwitchCog(commands.Cog, name="Twitch"):
             for item in announcements
         }
 
+        async def checkpoint(announcement_key, fields):
+            """Persist one confirmed Discord/state transition before continuing."""
+            identity = expected_identity.get(announcement_key)
+
+            def apply_progress(current):
+                for stored in current["announcements"]:
+                    key = (stored.get("guild_id"), stored.get("id"))
+                    if key == announcement_key and (
+                        stored.get("type"),
+                        stored.get("source_url"),
+                        stored.get("channel_id"),
+                        stored.get("message"),
+                    ) == identity:
+                        stored.update(fields)
+                        return True
+                return False
+
+            saved, _ = await asyncio.to_thread(store.transaction, apply_progress)
+            if not saved:
+                self._pending_state_updates[announcement_key] = dict(fields)
+                logger.error(
+                    "Could not persist Twitch state for guild %s, announcement %s; retaining it for retry.",
+                    announcement_key[0],
+                    announcement_key[1],
+                )
+                return False
+
+            self._pending_state_updates.pop(announcement_key, None)
+            return True
+
         # Share lookups across announcements and guilds using the same API identity.
         targets = {}
         parsed = []
@@ -315,10 +345,13 @@ class TwitchCog(commands.Cog, name="Twitch"):
 
             current_stream_id = stream.get("stream_id") if is_live else None
             if "was_live" not in announcement or announcement.get("was_live") is None:
-                updates[announcement_key] = {
-                    "was_live": is_live,
-                    "stream_id": current_stream_id if is_live else None,
-                }
+                await checkpoint(
+                    announcement_key,
+                    {
+                        "was_live": is_live,
+                        "stream_id": current_stream_id if is_live else None,
+                    },
+                )
                 continue
 
             was_live = bool(announcement.get("was_live", False))
@@ -326,13 +359,16 @@ class TwitchCog(commands.Cog, name="Twitch"):
             if is_live and not was_live:
                 sent_message = await self._send_announcement(announcement, stream)
                 if sent_message is not None:
-                    updates[announcement_key] = {
-                        "was_live": True,
-                        "stream_id": current_stream_id,
-                        "discord_message_id": sent_message.id,
-                        "last_title": str(stream.get("title", "")),
-                        "last_game": str(stream.get("game", "")),
-                    }
+                    await checkpoint(
+                        announcement_key,
+                        {
+                            "was_live": True,
+                            "stream_id": current_stream_id,
+                            "discord_message_id": sent_message.id,
+                            "last_title": str(stream.get("title", "")),
+                            "last_game": str(stream.get("game", "")),
+                        },
+                    )
             elif is_live and was_live:
                 previous_stream_id = announcement.get("stream_id")
                 if current_stream_id and previous_stream_id and current_stream_id != previous_stream_id:
@@ -340,15 +376,18 @@ class TwitchCog(commands.Cog, name="Twitch"):
                     # Announce it instead of treating it as a title/category edit.
                     sent_message = await self._send_announcement(announcement, stream)
                     if sent_message is not None:
-                        updates[announcement_key] = {
-                            "stream_id": current_stream_id,
-                            "discord_message_id": sent_message.id,
-                            "last_title": str(stream.get("title", "")),
-                            "last_game": str(stream.get("game", "")),
-                        }
+                        await checkpoint(
+                            announcement_key,
+                            {
+                                "stream_id": current_stream_id,
+                                "discord_message_id": sent_message.id,
+                                "last_title": str(stream.get("title", "")),
+                                "last_game": str(stream.get("game", "")),
+                            },
+                        )
                 elif current_stream_id and not previous_stream_id:
                     # Adopt session IDs for legacy records without generating a false alert.
-                    updates[announcement_key] = {"stream_id": current_stream_id}
+                    await checkpoint(announcement_key, {"stream_id": current_stream_id})
                 else:
                     current_title = str(stream.get("title", ""))
                     previous_title = str(announcement.get("last_title", ""))
@@ -356,18 +395,24 @@ class TwitchCog(commands.Cog, name="Twitch"):
                     previous_game = str(announcement.get("last_game", ""))
                     if current_title != previous_title or current_game != previous_game:
                         if await self._update_announcement_message(announcement, stream):
-                            updates[announcement_key] = {
-                                "last_title": current_title,
-                                "last_game": current_game,
-                            }
+                            await checkpoint(
+                                announcement_key,
+                                {
+                                    "last_title": current_title,
+                                    "last_game": current_game,
+                                },
+                            )
             elif not is_live and was_live:
-                updates[announcement_key] = {
-                    "was_live": False,
-                    "stream_id": None,
-                    "discord_message_id": None,
-                    "last_title": None,
-                    "last_game": None,
-                }
+                await checkpoint(
+                    announcement_key,
+                    {
+                        "was_live": False,
+                        "stream_id": None,
+                        "discord_message_id": None,
+                        "last_title": None,
+                        "last_game": None,
+                    },
+                )
 
         if updates:
             self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
