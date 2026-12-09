@@ -41,6 +41,14 @@ python main.py
 
 The image runs as UID/GID 10001 and persists data in `/data`. Noscape Launcher installs the image from GHCR using the repository's manifest. See `noscape-manifest.json`.
 
+## Persistent data, backups and recovery
+
+The container runs as UID/GID `10001:10001` and writes its state under `/data`. A bind-mounted host directory must be writable by that UID/GID; for example, prepare the directory on the host with ownership assigned to `10001:10001`. Existing named volumes created with different ownership may also need their permissions corrected before the bot can write to them.
+
+The `/data` directory contains announcement state and API credentials. Credentials are plaintext JSON, so backups must be treated as secrets: restrict who can read them, store them in a protected location, and never commit them to Git.
+
+For a consistent backup, stop the bot container before copying the complete contents of `/data`, then start it again. To restore, stop the container, restore the complete data directory, ensure the container user can access it, and restart the bot. Keep a separate copy of the previous data until the restored instance has been checked. Do not edit the JSON files while the bot is running.
+
 ## Announcement templates
 
 Twitch placeholders: `{streamer}`, `{title}`, `{game}`, `{url}`.
