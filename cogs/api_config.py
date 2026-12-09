@@ -1,12 +1,15 @@
 """Guild API credential configuration commands."""
 
 import asyncio
+import logging
 
 import discord
 from discord.ext import commands
 
 import api_credentials
 import integration_config
+
+logger = logging.getLogger("noscape-bot-3")
 
 
 def _is_authorized(interaction: discord.Interaction, guild_id: int, author_id: int) -> bool:
@@ -75,16 +78,31 @@ class YouTubeAPIView(discord.ui.Modal, title="Configure YouTube"):
 
 
 class OpenAPIView(discord.ui.View):
-    def __init__(self, author_id: int, modal: discord.ui.Modal):
+    def __init__(self, guild_id: int, author_id: int, modal: discord.ui.Modal):
         super().__init__(timeout=120)
+        self.guild_id = guild_id
         self.author_id = author_id
         self.modal = modal
+        self.message: discord.Message | None = None
 
     @discord.ui.button(label="Configure", style=discord.ButtonStyle.primary)
     async def open_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.author_id:
-            return await interaction.response.send_message("❌ This button is not for you.", ephemeral=True)
+        if not _is_authorized(interaction, self.guild_id, self.author_id):
+            return await interaction.response.send_message(
+                "❌ You are not authorized to configure this server.",
+                ephemeral=True,
+            )
         await interaction.response.send_modal(self.modal)
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            item.disabled = True
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(view=self)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            logger.debug("Could not disable expired API configuration view.")
 
 
 class APIConfigCog(commands.Cog, name="API Configuration"):
@@ -99,17 +117,29 @@ class APIConfigCog(commands.Cog, name="API Configuration"):
         if platform not in {"twitch", "yt", "youtube"}:
             return await ctx.send("❌ Usage: `n!set_api twitch` or `n!set_api yt`.")
         modal = TwitchAPIView(ctx.guild.id, ctx.author.id) if platform == "twitch" else YouTubeAPIView(ctx.guild.id, ctx.author.id)
-        await ctx.send(f"🔐 **{platform} configuration:** click the button and enter your API credentials in the form.", view=OpenAPIView(ctx.author.id, modal))
+        view = OpenAPIView(ctx.guild.id, ctx.author.id, modal)
+        view.message = await ctx.send(
+            f"🔐 **{platform} configuration:** click the button and enter your API credentials in the form.",
+            view=view,
+        )
 
     @commands.hybrid_command(name="api_status", description="Show the API configuration status for this server.")
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def api_status(self, ctx):
         guild_id = ctx.guild.id
-        twitch_credentials, youtube_key = await asyncio.gather(
-            asyncio.to_thread(integration_config.get_twitch_credentials, guild_id),
-            asyncio.to_thread(integration_config.get_youtube_api_key, guild_id),
-        )
+        try:
+            twitch_credentials, youtube_key = await asyncio.gather(
+                asyncio.to_thread(integration_config.get_twitch_credentials, guild_id),
+                asyncio.to_thread(integration_config.get_youtube_api_key, guild_id),
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.warning(
+                "Could not read API configuration status for guild %s (%s).",
+                guild_id,
+                type(exc).__name__,
+            )
+            return await ctx.send("❌ Unable to read this server's API configuration safely.")
         twitch = bool(twitch_credentials)
         youtube = bool(youtube_key)
         await ctx.send(f"🔑 API status — Twitch: {'🟢 configured' if twitch else '🔴 missing'} | YouTube: {'🟢 configured' if youtube else '🔴 missing'}")
