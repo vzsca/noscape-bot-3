@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands, tasks
 
 import announcement_store as store
+from announcement_runtime import is_current_announcement, operation_lock
 import integration_config
 from discord_delivery import resolve_guild_channel
 
@@ -343,76 +344,79 @@ class TwitchCog(commands.Cog, name="Twitch"):
             is_live = stream is not None
             announcement_key = (guild_id, announcement.get("id"))
 
-            current_stream_id = stream.get("stream_id") if is_live else None
-            if "was_live" not in announcement or announcement.get("was_live") is None:
-                await checkpoint(
-                    announcement_key,
-                    {
-                        "was_live": is_live,
-                        "stream_id": current_stream_id if is_live else None,
-                    },
-                )
-                continue
-
-            was_live = bool(announcement.get("was_live", False))
-
-            if is_live and not was_live:
-                sent_message = await self._send_announcement(announcement, stream)
-                if sent_message is not None:
+            async with operation_lock(self.bot, guild_id, announcement_key[1]):
+                if not await is_current_announcement(announcement):
+                    continue  # deletion or replacement won the race; do not deliver stale data
+                current_stream_id = stream.get("stream_id") if is_live else None
+                if "was_live" not in announcement or announcement.get("was_live") is None:
                     await checkpoint(
                         announcement_key,
                         {
-                            "was_live": True,
-                            "stream_id": current_stream_id,
-                            "discord_message_id": sent_message.id,
-                            "last_title": str(stream.get("title", "")),
-                            "last_game": str(stream.get("game", "")),
+                            "was_live": is_live,
+                            "stream_id": current_stream_id if is_live else None,
                         },
                     )
-            elif is_live and was_live:
-                previous_stream_id = announcement.get("stream_id")
-                if current_stream_id and previous_stream_id and current_stream_id != previous_stream_id:
-                    # A different Twitch stream session began while the bot was offline.
-                    # Announce it instead of treating it as a title/category edit.
+                    continue
+
+                was_live = bool(announcement.get("was_live", False))
+
+                if is_live and not was_live:
                     sent_message = await self._send_announcement(announcement, stream)
                     if sent_message is not None:
                         await checkpoint(
                             announcement_key,
                             {
+                                "was_live": True,
                                 "stream_id": current_stream_id,
                                 "discord_message_id": sent_message.id,
                                 "last_title": str(stream.get("title", "")),
                                 "last_game": str(stream.get("game", "")),
                             },
                         )
-                elif current_stream_id and not previous_stream_id:
-                    # Adopt session IDs for legacy records without generating a false alert.
-                    await checkpoint(announcement_key, {"stream_id": current_stream_id})
-                else:
-                    current_title = str(stream.get("title", ""))
-                    previous_title = str(announcement.get("last_title", ""))
-                    current_game = str(stream.get("game", ""))
-                    previous_game = str(announcement.get("last_game", ""))
-                    if current_title != previous_title or current_game != previous_game:
-                        if await self._update_announcement_message(announcement, stream):
+                elif is_live and was_live:
+                    previous_stream_id = announcement.get("stream_id")
+                    if current_stream_id and previous_stream_id and current_stream_id != previous_stream_id:
+                        # A different Twitch stream session began while the bot was offline.
+                        # Announce it instead of treating it as a title/category edit.
+                        sent_message = await self._send_announcement(announcement, stream)
+                        if sent_message is not None:
                             await checkpoint(
                                 announcement_key,
                                 {
-                                    "last_title": current_title,
-                                    "last_game": current_game,
+                                    "stream_id": current_stream_id,
+                                    "discord_message_id": sent_message.id,
+                                    "last_title": str(stream.get("title", "")),
+                                    "last_game": str(stream.get("game", "")),
                                 },
                             )
-            elif not is_live and was_live:
-                await checkpoint(
-                    announcement_key,
-                    {
-                        "was_live": False,
-                        "stream_id": None,
-                        "discord_message_id": None,
-                        "last_title": None,
-                        "last_game": None,
-                    },
-                )
+                    elif current_stream_id and not previous_stream_id:
+                        # Adopt session IDs for legacy records without generating a false alert.
+                        await checkpoint(announcement_key, {"stream_id": current_stream_id})
+                    else:
+                        current_title = str(stream.get("title", ""))
+                        previous_title = str(announcement.get("last_title", ""))
+                        current_game = str(stream.get("game", ""))
+                        previous_game = str(announcement.get("last_game", ""))
+                        if current_title != previous_title or current_game != previous_game:
+                            if await self._update_announcement_message(announcement, stream):
+                                await checkpoint(
+                                    announcement_key,
+                                    {
+                                        "last_title": current_title,
+                                        "last_game": current_game,
+                                    },
+                                )
+                elif not is_live and was_live:
+                    await checkpoint(
+                        announcement_key,
+                        {
+                            "was_live": False,
+                            "stream_id": None,
+                            "discord_message_id": None,
+                            "last_title": None,
+                            "last_game": None,
+                        },
+                    )
 
         if updates:
             self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})

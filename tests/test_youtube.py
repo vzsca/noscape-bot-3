@@ -10,6 +10,7 @@ from cogs.youtube import YouTubeCog
 
 def test_latest_video_lookup_cache_is_shared_by_api_key_and_channel():
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
@@ -44,6 +45,7 @@ def test_youtube_announcement_suppresses_mentions_from_external_data():
         send=AsyncMock(),
     )
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog.bot = SimpleNamespace(get_channel=lambda channel_id: channel)
 
     result = asyncio.run(
@@ -65,6 +67,7 @@ def test_youtube_announcement_suppresses_mentions_from_external_data():
 
 def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch):
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
@@ -137,6 +140,7 @@ def test_youtube_poll_fetches_same_channel_once_for_multiple_guilds(monkeypatch)
 
 def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
@@ -189,6 +193,7 @@ def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
 
 def _youtube_poll_fixture(monkeypatch, persisted, video):
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
@@ -325,6 +330,7 @@ class _ApiSession:
 
 def test_youtube_rate_limit_sets_backoff_and_skips_followup_requests():
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._backoff_until = {}
     session = _ApiSession(status=429)
 
@@ -339,6 +345,7 @@ def test_youtube_rate_limit_sets_backoff_and_skips_followup_requests():
 
 def test_youtube_quota_forbidden_response_uses_same_backoff():
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._backoff_until = {}
     session = _ApiSession(status=403)
 
@@ -351,6 +358,7 @@ def test_youtube_quota_forbidden_response_uses_same_backoff():
 
 def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._backoff_until = {}
     session = _ApiSession(error=aiohttp.ClientConnectionError("temporary network failure"))
 
@@ -369,6 +377,7 @@ def test_stale_youtube_poll_does_not_persist_after_message_template_edit(monkeyp
         "url": "https://www.youtube.com/watch?v=new-video",
     }
     cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
