@@ -83,6 +83,77 @@ def test_restore_archive_rejects_symlinks(tmp_path):
     assert b"link or special file" in result.stderr
 
 
+def test_restore_archive_rejects_absolute_and_parent_traversal_paths(tmp_path):
+    for name in ("/outside.json", "../outside.json", "nested/../../outside.json"):
+        payload = b"blocked"
+        info = tarfile.TarInfo(name)
+        info.size = len(payload)
+        result, target = _run_restore_archive(tmp_path, [(info, payload)])
+
+        assert result.returncode != 0, name
+        assert not list(target.rglob("*")), name
+
+
+def test_restore_archive_rejects_hardlinks_and_special_files(tmp_path):
+    hardlink = tarfile.TarInfo("linked.json")
+    hardlink.type = tarfile.LNKTYPE
+    hardlink.linkname = "settings.json"
+    result, _ = _run_restore_archive(tmp_path, [(hardlink, None)])
+    assert result.returncode != 0
+    assert b"link or special file" in result.stderr
+
+    fifo = tarfile.TarInfo("named-pipe")
+    fifo.type = tarfile.FIFOTYPE
+    result, _ = _run_restore_archive(tmp_path, [(fifo, None)])
+    assert result.returncode != 0
+    assert b"link or special file" in result.stderr
+
+
+def test_restore_archive_rejects_empty_archives(tmp_path):
+    result, target = _run_restore_archive(tmp_path, [])
+
+    assert result.returncode != 0
+    assert b"archive is empty" in result.stderr
+    assert list(target.iterdir()) == []
+
+
+def test_restore_archive_enforces_archive_entry_count_limit(tmp_path):
+    members = []
+    for index in range(3):
+        payload = str(index).encode()
+        info = tarfile.TarInfo(f"file-{index}.json")
+        info.size = len(payload)
+        members.append((info, payload))
+
+    script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
+    match = re.search(r"""restore_archive='(.*?)'\necho "Validating""", script, re.DOTALL)
+    assert match, "restore archive program not found"
+    source = match.group(1).replace("max_members = 10000", "max_members = 2")
+    target = tmp_path / "entry-limit"
+    target.mkdir()
+    source = source.replace('root = "/restore"', f"root = {str(target)!r}")
+    source = source.replace(
+        "os.chown(current, 10001, 10001)",
+        "os.chown(current, os.getuid(), os.getgid())",
+    ).replace(
+        "os.chown(path, 10001, 10001)",
+        "os.chown(path, os.getuid(), os.getgid())",
+    )
+    archive_buffer = io.BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w:gz") as archive:
+        for info, payload in members:
+            archive.addfile(info, io.BytesIO(payload))
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        input=archive_buffer.getvalue(),
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert b"too many archive entries" in result.stderr
+
+
 def test_restore_archive_rejects_duplicate_normalized_paths(tmp_path):
     first = tarfile.TarInfo("settings.json")
     first_payload = b"first"
