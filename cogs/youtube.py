@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands, tasks
 
 import announcement_store as store
+from announcement_runtime import is_current_announcement, operation_lock
 import integration_config
 from discord_delivery import resolve_guild_channel
 
@@ -368,70 +369,73 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                     int(announcement["guild_id"]),
                     announcement.get("id"),
                 )
-                previous_video_id = announcement.get("last_video_id")
-                if previous_video_id is None:
-                    updates.setdefault(announcement_key, {})["last_video_id"] = video[0]["video_id"]
-                    continue
+                async with operation_lock(self.bot, announcement_key[0], announcement_key[1]):
+                    if not await is_current_announcement(announcement):
+                        continue  # deletion or replacement won the race; do not deliver stale data
+                    previous_video_id = announcement.get("last_video_id")
+                    if previous_video_id is None:
+                        updates.setdefault(announcement_key, {})["last_video_id"] = video[0]["video_id"]
+                        continue
 
-                marker_index = next(
-                    (
-                        index
-                        for index, item in enumerate(video)
-                        if item["video_id"] == previous_video_id
-                    ),
-                    None,
-                )
-                if marker_index is None:
-                    # The marker fell outside the bounded window. Catch up the
-                    # newest N uploads rather than flooding a channel without limit.
-                    unseen = list(reversed(video))
-                    logger.warning(
-                        "YouTube catch-up window exceeded for guild %s; processing at most %s recent uploads.",
-                        announcement["guild_id"],
-                        MAX_CATCHUP_VIDEOS,
+                    marker_index = next(
+                        (
+                            index
+                            for index, item in enumerate(video)
+                            if item["video_id"] == previous_video_id
+                        ),
+                        None,
                     )
-                else:
-                    unseen = list(reversed(video[:marker_index]))
-
-                for item in unseen:
-                    if not await self._send_announcement(announcement, item):
-                        break
-
-                    # Commit each successful delivery immediately. A process crash
-                    # later in a catch-up batch then only risks the current send,
-                    # not every earlier upload in that batch.
-                    progress = dict(updates.get(announcement_key, {}))
-                    progress["last_video_id"] = item["video_id"]
-
-                    def apply_progress(current):
-                        for stored in current["announcements"]:
-                            key = (stored.get("guild_id"), stored.get("id"))
-                            if key == announcement_key and (
-                                stored.get("type"),
-                                stored.get("source_url"),
-                                stored.get("channel_id"),
-                                stored.get("message"),
-                            ) == expected_identity.get(key):
-                                stored.update(progress)
-                                return True
-                        return False
-
-                    saved, _ = await asyncio.to_thread(store.transaction, apply_progress)
-                    if not saved:
-                        # Keep the acknowledged send in memory and retry only the
-                        # state write next cycle; do not send further uploads yet.
-                        self._pending_state_updates[announcement_key] = progress
-                        updates.pop(announcement_key, None)
-                        logger.error(
-                            "Could not persist YouTube delivery progress for guild %s, announcement %s; retaining it for retry.",
+                    if marker_index is None:
+                        # The marker fell outside the bounded window. Catch up the
+                        # newest N uploads rather than flooding a channel without limit.
+                        unseen = list(reversed(video))
+                        logger.warning(
+                            "YouTube catch-up window exceeded for guild %s; processing at most %s recent uploads.",
                             announcement["guild_id"],
-                            announcement.get("id"),
+                            MAX_CATCHUP_VIDEOS,
                         )
-                        break
+                    else:
+                        unseen = list(reversed(video[:marker_index]))
 
-                    self._pending_state_updates.pop(announcement_key, None)
-                    updates.pop(announcement_key, None)
-                    announcement["last_video_id"] = item["video_id"]
+                    for item in unseen:
+                        if not await self._send_announcement(announcement, item):
+                            break
+
+                        # Commit each successful delivery immediately. A process crash
+                        # later in a catch-up batch then only risks the current send,
+                        # not every earlier upload in that batch.
+                        progress = dict(updates.get(announcement_key, {}))
+                        progress["last_video_id"] = item["video_id"]
+
+                        def apply_progress(current):
+                            for stored in current["announcements"]:
+                                key = (stored.get("guild_id"), stored.get("id"))
+                                if key == announcement_key and (
+                                    stored.get("type"),
+                                    stored.get("source_url"),
+                                    stored.get("channel_id"),
+                                    stored.get("message"),
+                                ) == expected_identity.get(key):
+                                    stored.update(progress)
+                                    return True
+                            return False
+
+                        saved, _ = await asyncio.to_thread(store.transaction, apply_progress)
+                        if not saved:
+                            # Keep the acknowledged send in memory and retry only the
+                            # state write next cycle; do not send further uploads yet.
+                            self._pending_state_updates[announcement_key] = progress
+                            updates.pop(announcement_key, None)
+                            logger.error(
+                                "Could not persist YouTube delivery progress for guild %s, announcement %s; retaining it for retry.",
+                                announcement["guild_id"],
+                                announcement.get("id"),
+                            )
+                            break
+
+                        self._pending_state_updates.pop(announcement_key, None)
+                        updates.pop(announcement_key, None)
+                        announcement["last_video_id"] = item["video_id"]
 
         if updates:
             self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
