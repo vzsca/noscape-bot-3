@@ -61,13 +61,13 @@ def run_poll(monkeypatch, cog, announcements):
 def test_same_source_is_resolved_and_fetched_once(monkeypatch):
     cog = make_cog()
     cog._resolve_channel_id = AsyncMock(return_value="UC1")
-    cog._get_latest_video = AsyncMock(
-        return_value={
+    cog._get_recent_videos = AsyncMock(
+        return_value=[{
             "video_id": "new",
             "title": "Title",
             "channel": "Creator",
             "url": "https://youtu.be/new",
-        }
+        }]
     )
     data = run_poll(monkeypatch, cog, [row(1), row(2), row(3)])
     cog._resolve_channel_id.assert_awaited_once()
@@ -85,12 +85,12 @@ def test_latest_video_lookups_are_concurrent_and_bounded(monkeypatch):
         state["peak"] = max(state["peak"], state["active"])
         await asyncio.sleep(0.01)
         state["active"] -= 1
-        return {
+        return [{
             "video_id": channel_id,
             "title": "Title",
             "channel": "Creator",
             "url": "https://youtu.be/new",
-        }
+        }]
 
     cog._get_latest_video = slow_video
     rows = [row(i, youtube_channel_id=f"UC{i}") for i in range(12)]
@@ -104,12 +104,12 @@ def test_one_channel_failure_does_not_block_other_channels(monkeypatch):
     async def fetch_video(session, api_key, channel_id):
         if channel_id == "UC1":
             raise RuntimeError("temporary API failure")
-        return {
+        return [{
             "video_id": "new",
             "title": "Title",
             "channel": "Creator",
             "url": "https://youtu.be/new",
-        }
+        }]
 
     cog._get_latest_video = fetch_video
     data = run_poll(
@@ -155,12 +155,12 @@ def test_latest_video_cancellation_is_propagated(monkeypatch):
 
 def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
     cog = make_cog()
-    video = {
+    video = [{
         "video_id": "new-video",
         "title": "New video",
         "channel": "Creator",
         "url": "https://youtu.be/new-video",
-    }
+    }]
     cog._get_latest_video = AsyncMock(return_value=video)
     cog._send_announcement = AsyncMock(return_value=True)
     persisted = [row(1, youtube_channel_id="UC1", last_video_id="old")]
@@ -194,3 +194,61 @@ def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
     cog._send_announcement.assert_awaited_once()
     assert persisted[0]["last_video_id"] == "new-video"
     assert cog._pending_state_updates == {}
+
+
+def test_multiple_uploads_are_announced_oldest_first(monkeypatch):
+    cog = make_cog()
+    videos = [
+        {"video_id": "video-3", "title": "Third", "channel": "Creator", "url": "https://youtu.be/video-3"},
+        {"video_id": "video-2", "title": "Second", "channel": "Creator", "url": "https://youtu.be/video-2"},
+        {"video_id": "video-1", "title": "First", "channel": "Creator", "url": "https://youtu.be/video-1"},
+    ]
+    cog._get_recent_videos = AsyncMock(return_value=videos)
+    sent = []
+
+    async def send(announcement, video):
+        sent.append(video["video_id"])
+        return True
+
+    cog._send_announcement = send
+    data = run_poll(monkeypatch, cog, [row(1, youtube_channel_id="UC1", last_video_id="video-1")])
+
+    assert sent == ["video-2", "video-3"]
+    assert data["announcements"][0]["last_video_id"] == "video-3"
+
+
+def test_catchup_is_bounded_when_previous_marker_is_outside_window(monkeypatch):
+    cog = make_cog()
+    videos = [
+        {"video_id": f"video-{index}", "title": str(index), "channel": "Creator", "url": f"https://youtu.be/video-{index}"}
+        for index in range(10, 0, -1)
+    ]
+    cog._get_recent_videos = AsyncMock(return_value=videos)
+    sent = []
+
+    async def send(announcement, video):
+        sent.append(video["video_id"])
+        return True
+
+    cog._send_announcement = send
+    data = run_poll(monkeypatch, cog, [row(1, youtube_channel_id="UC1", last_video_id="video-older-than-window")])
+
+    assert sent == [f"video-{index}" for index in range(1, 11)]
+    assert len(sent) == youtube_module.MAX_CATCHUP_VIDEOS
+    assert data["announcements"][0]["last_video_id"] == "video-10"
+
+
+def test_catchup_persists_progress_when_a_later_send_fails(monkeypatch):
+    cog = make_cog()
+    videos = [
+        {"video_id": "video-4", "title": "Fourth", "channel": "Creator", "url": "https://youtu.be/video-4"},
+        {"video_id": "video-3", "title": "Third", "channel": "Creator", "url": "https://youtu.be/video-3"},
+        {"video_id": "video-2", "title": "Second", "channel": "Creator", "url": "https://youtu.be/video-2"},
+        {"video_id": "video-1", "title": "First", "channel": "Creator", "url": "https://youtu.be/video-1"},
+    ]
+    cog._get_recent_videos = AsyncMock(return_value=videos)
+    cog._send_announcement = AsyncMock(side_effect=[True, False])
+    data = run_poll(monkeypatch, cog, [row(1, youtube_channel_id="UC1", last_video_id="video-1")])
+
+    assert cog._send_announcement.await_count == 2
+    assert data["announcements"][0]["last_video_id"] == "video-2"
