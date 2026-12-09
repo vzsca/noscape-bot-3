@@ -15,6 +15,7 @@ def make_cog():
     cog._channel_cache = {}
     cog._latest_cache = {}
     cog._backoff_until = {}
+    cog._pending_state_updates = {}
     cog._session = SimpleNamespace(closed=False)
     return cog
 
@@ -149,3 +150,47 @@ def test_latest_video_cancellation_is_propagated(monkeypatch):
     )
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(cog._poll_youtube_announcements())
+
+
+
+def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
+    cog = make_cog()
+    video = {
+        "video_id": "new-video",
+        "title": "New video",
+        "channel": "Creator",
+        "url": "https://youtu.be/new-video",
+    }
+    cog._get_latest_video = AsyncMock(return_value=video)
+    cog._send_announcement = AsyncMock(return_value=True)
+    persisted = [row(1, youtube_channel_id="UC1", last_video_id="old")]
+    writes = {"count": 0}
+
+    monkeypatch.setattr(youtube_module.store, "load", lambda: {
+        "announcements": [dict(item) for item in persisted]
+    })
+    monkeypatch.setattr(
+        youtube_module.integration_config,
+        "get_youtube_api_key",
+        lambda guild_id: "api-key-123",
+    )
+
+    def transaction(mutator):
+        writes["count"] += 1
+        if writes["count"] == 1:
+            return False, None
+        current = {"announcements": [dict(item) for item in persisted]}
+        mutator(current)
+        persisted[:] = current["announcements"]
+        return True, None
+
+    monkeypatch.setattr(youtube_module.store, "transaction", transaction)
+
+    asyncio.run(cog._poll_youtube_announcements())
+    cog._send_announcement.assert_awaited_once()
+    assert (7, 1) in cog._pending_state_updates
+
+    asyncio.run(cog._poll_youtube_announcements())
+    cog._send_announcement.assert_awaited_once()
+    assert persisted[0]["last_video_id"] == "new-video"
+    assert cog._pending_state_updates == {}
