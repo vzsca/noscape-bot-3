@@ -54,13 +54,23 @@ fi
 staging_id="$(tr -d '-' </proc/sys/kernel/random/uuid)"
 staging_volume="noscape-restore-$staging_id"
 cleanup() {
-  # Only remove the staging volume if its ownership label matches this run.
-  # Docker volume create is idempotent for existing names, so never blindly
-  # delete a volume that may have appeared concurrently.
+  local status=$?
+  local owner=""
+
+  # Do not let cleanup replace the original command's exit status.
+  trap - EXIT
+
+  # Docker volume create is idempotent, so remove only a volume carrying
+  # this invocation's ownership label. Never delete a colliding volume.
   owner="$(docker volume inspect --format '{{ index .Labels "com.noscape.restore.owner" }}' "$staging_volume" 2>/dev/null || true)"
   if [[ "$owner" == "$staging_id" ]]; then
-    docker volume rm "$staging_volume" >/dev/null 2>&1 || true
+    if ! docker volume rm "$staging_volume" >/dev/null 2>&1; then
+      echo "Warning: could not remove this run's plaintext restore staging volume: $staging_volume" >&2
+      if [[ "$status" -eq 0 ]]; then status=1; fi
+    fi
   fi
+
+  exit "$status"
 }
 trap cleanup EXIT
 docker volume create --label "com.noscape.restore.owner=$staging_id" "$staging_volume" >/dev/null
