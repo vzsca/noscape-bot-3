@@ -396,8 +396,8 @@ class YouTubeCog(commands.Cog, name="YouTube"):
                 for item in unseen:
                     if not await self._send_announcement(announcement, item):
                         break
-                    # Persist progress after each successful send. If a later
-                    # send fails, the next poll resumes after this video.
+                    # Keep the last successful upload for the state write below.
+                    # If a later send fails, the next poll resumes after this video.
                     updates.setdefault(announcement_key, {})["last_video_id"] = item["video_id"]
 
         if updates:
