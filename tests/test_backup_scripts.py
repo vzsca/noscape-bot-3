@@ -273,6 +273,47 @@ def test_backup_fails_if_docker_archive_stream_fails_even_when_age_sees_eof(tmp_
     assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
 
 
+def test_backup_attempts_restart_even_when_temporary_cleanup_fails(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+    real_rm = subprocess.run(["bash", "-lc", "command -v rm"], capture_output=True, text=True, check=True).stdout.strip()
+    rm = tmp_path / "bin" / "rm"
+    rm.write_text(
+        f"""#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == *".tmp."* && "${FAIL_TEMP_CLEANUP:-false}" == "true" ]]; then
+    echo "simulated temporary cleanup failure" >&2
+    exit 19
+  fi
+done
+exec "{real_rm}" "$@"
+""",
+        encoding="utf-8",
+    )
+    rm.chmod(0o755)
+    env["FAIL_TEMP_CLEANUP"] = "true"
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert output.read_bytes() == b"encrypted-source-data"
+    assert "could not remove backup temporary directory" in result.stderr
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose start bot" in calls
+    # The injected rm failure intentionally leaves the temporary directory;
+    # remove it with Python so the test itself does not leak files.
+    for leftover in tmp_path.glob("backup.tar.gz.age.tmp.*"):
+        import shutil
+        shutil.rmtree(leftover)
+
+
 def test_backup_reports_restart_failure_after_cleaning_temporary_data(tmp_path):
     output = tmp_path / "backup.tar.gz.age"
     env = _install_fake_backup_tools(tmp_path)
