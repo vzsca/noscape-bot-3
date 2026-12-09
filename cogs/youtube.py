@@ -266,7 +266,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
     async def _poll_youtube_announcements(self):
         self._prune_caches()
-        data = store.load()
+        data = await asyncio.to_thread(store.load)
         announcements = [
             announcement
             for announcement in data["announcements"]
@@ -284,7 +284,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
         # fetched once and reused by every guild using the same API key.
         for announcement in announcements:
             guild_id = int(announcement["guild_id"])
-            api_key = integration_config.get_youtube_api_key(guild_id)
+            api_key = await asyncio.to_thread(integration_config.get_youtube_api_key, guild_id)
             if not api_key:
                 continue
 
