@@ -537,6 +537,7 @@ printf 'ciphertext'
     )
 
     assert result.returncode == 0, result.stderr
+    restore_script = (ROOT / "scripts" / "restore-data.sh").read_text(encoding="utf-8")
     calls = call_log.read_text(encoding="utf-8")
     run_calls = [line for line in calls.splitlines() if line.startswith("run --rm")]
     assert len(run_calls) == 3  # preflight, staged extraction, publication with in-container emptiness check
@@ -544,7 +545,7 @@ printf 'ciphertext'
     assert "noscape-restore-" in run_calls[1]
     assert "noscape-restore-" in run_calls[2]
     assert "target-volume:/restore" in run_calls[2]
-    assert "if os.listdir(target):" in script
+    assert "if os.listdir(target):" in restore_script
     assert "volume rm noscape-restore-" in calls
 
 
