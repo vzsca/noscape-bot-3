@@ -59,7 +59,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
             return None
 
     async def _get_access_token(self, session, guild_id):
-        credentials = integration_config.get_twitch_credentials(guild_id)
+        credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
         if not credentials:
             return None
         client_id, client_secret = credentials
@@ -269,7 +269,7 @@ class TwitchCog(commands.Cog, name="Twitch"):
         for announcement in announcements:
             guild_id = int(announcement["guild_id"])
             login = self._extract_twitch_login(announcement.get("source_url", ""))
-            credentials = integration_config.get_twitch_credentials(guild_id)
+            credentials = await asyncio.to_thread(integration_config.get_twitch_credentials, guild_id)
             if not login or not credentials:
                 continue
             parsed.append((announcement, login, credentials))
