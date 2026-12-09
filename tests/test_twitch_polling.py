@@ -157,19 +157,24 @@ def make_loop_cog(session):
 def run_poll(monkeypatch, announcements, session, replacement=None):
     use_credentials(monkeypatch)
     saved = {}
+    persisted = [dict(item) for item in announcements]
+    replacement_applied = False
 
     def transaction(mutator):
-        data = {"announcements": [dict(item) for item in announcements]}
-        if replacement:
+        nonlocal replacement_applied
+        data = {"announcements": [dict(item) for item in persisted]}
+        if replacement and not replacement_applied:
             data["announcements"][0].update(replacement)
+            replacement_applied = True
         mutator(data)
-        saved["data"] = data
+        persisted[:] = data["announcements"]
+        saved["data"] = {"announcements": [dict(item) for item in persisted]}
         return True, None
 
     monkeypatch.setattr(
         twitch_module.store,
         "load",
-        lambda: {"announcements": [dict(item) for item in announcements]},
+        lambda: {"announcements": [dict(item) for item in persisted]},
     )
     monkeypatch.setattr(twitch_module.store, "transaction", transaction)
     cog = make_loop_cog(session)
@@ -508,3 +513,42 @@ def test_failed_state_write_retries_without_duplicate_announcement(monkeypatch):
     assert persisted["announcements"][0]["was_live"] is True
     assert persisted["announcements"][0]["discord_message_id"] == 777
     assert cog._pending_state_updates == {}
+
+
+
+def test_twitch_state_is_checkpointed_before_next_announcement(monkeypatch):
+    use_credentials(monkeypatch)
+    rows = [
+        announcement(id=1, was_live=False),
+        announcement(id=2, was_live=False),
+    ]
+    persisted = [dict(item) for item in rows]
+    send_count = {"value": 0}
+
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [dict(item) for item in persisted]},
+    )
+
+    def transaction(mutator):
+        data = {"announcements": [dict(item) for item in persisted]}
+        mutator(data)
+        persisted[:] = data["announcements"]
+        return True, None
+
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+    cog = make_loop_cog(FakeSession(live={"streamer": True}))
+
+    async def send(item, stream):
+        send_count["value"] += 1
+        if send_count["value"] == 2:
+            assert persisted[0]["was_live"] is True
+            assert persisted[0]["discord_message_id"] == 556
+        return SimpleNamespace(id=555 + send_count["value"])
+
+    cog._send_announcement = send
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    assert [item["was_live"] for item in persisted] == [True, True]
+    assert [item["discord_message_id"] for item in persisted] == [556, 557]
