@@ -251,3 +251,72 @@ printf 'ciphertext'
     assert len(run_calls) == 2  # target emptiness check + staged extraction; no publish step
     assert "target-volume:/restore" in run_calls[0]
     assert "noscape-restore-" in run_calls[1]
+
+
+def test_restore_publishes_only_after_staged_extraction_succeeds(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    call_log = tmp_path / "restore-calls.log"
+    docker = bin_dir / "docker"
+    docker.write_text(
+        """#!/usr/bin/env bash
+set -eu
+printf '%s\\n' "$*" >> "$CALL_LOG"
+if [[ "$1" == "compose" ]]; then
+  exit 0
+elif [[ "$1" == "volume" && "$2" == "inspect" ]]; then
+  [[ "$3" == "target-volume" ]] && exit 0
+  exit 1
+elif [[ "$1" == "volume" && ( "$2" == "create" || "$2" == "rm" ) ]]; then
+  exit 0
+elif [[ "$1" == "run" ]]; then
+  args="$*"
+  if [[ "$args" == *"target-volume:/restore"* && "$args" != *"noscape-restore-"* ]]; then
+    exit 0
+  elif [[ "$args" == *"noscape-restore-"* ]]; then
+    cat >/dev/null
+    exit 0
+  fi
+fi
+exit 3
+""",
+        encoding="utf-8",
+    )
+    age = bin_dir / "age"
+    age.write_text(
+        """#!/usr/bin/env bash
+set -eu
+printf 'ciphertext'
+""",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    age.chmod(0o755)
+    identity = tmp_path / "identity.txt"
+    identity.write_text("AGE-SECRET-KEY-TEST", encoding="utf-8")
+    backup = tmp_path / "backup.tar.gz.age"
+    backup.write_bytes(b"encrypted")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CALL_LOG": str(call_log),
+        "AGE_IDENTITY_FILE": str(identity),
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "restore-data.sh"), str(backup), "target-volume"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = call_log.read_text(encoding="utf-8")
+    run_calls = [line for line in calls.splitlines() if line.startswith("run --rm")]
+    assert len(run_calls) == 3  # target emptiness, staged extraction, target publication
+    assert "noscape-restore-" in run_calls[1]
+    assert "noscape-restore-" in run_calls[2]
+    assert "target-volume:/restore" in run_calls[2]
+    assert "volume rm noscape-restore-" in calls
