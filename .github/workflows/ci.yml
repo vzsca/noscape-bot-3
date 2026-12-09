@@ -24,7 +24,8 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Shell script syntax
-        run: bash -n scripts/backup-data.sh scripts/restore-data.sh\n      - name: Tests
+        run: bash -n scripts/backup-data.sh scripts/restore-data.sh
+      - name: Tests
         run: pytest -q
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v3
