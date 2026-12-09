@@ -141,3 +141,35 @@ def test_backup_refuses_existing_output_without_stopping_bot(tmp_path):
     assert output.read_bytes() == b"keep existing backup"
     calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
     assert "compose stop bot" not in calls
+
+ 
+
+def test_backup_never_overwrites_destination_created_during_encryption(tmp_path):
+    output = tmp_path / "backup.tar.gz.age"
+    env = _install_fake_backup_tools(tmp_path)
+    age = tmp_path / "bin" / "age"
+    age_script = age.read_text(encoding="utf-8")
+    age.write_text(
+        age_script.replace(
+            'cat > "$output"',
+            'printf "racing-file" > "$RACE_OUTPUT"\ncat > "$output"',
+        ),
+        encoding="utf-8",
+    )
+    env["RACE_OUTPUT"] = str(output)
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "backup-data.sh"), str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert output.read_bytes() == b"racing-file"
+    calls = Path(env["CALL_LOG"]).read_text(encoding="utf-8")
+    assert "compose stop bot" in calls
+    assert "compose start bot" in calls
+    assert not list(tmp_path.glob("backup.tar.gz.age.tmp.*"))
