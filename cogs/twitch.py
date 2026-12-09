@@ -97,10 +97,12 @@ class TwitchCog(commands.Cog, name="Twitch"):
                         logger.warning("Twitch authentication failed (HTTP %s).", response.status)
                     return None
                 data = await response.json()
-                token = data.get("access_token")
-                expires_in = int(data.get("expires_in", 0) or 0)
-                if not token:
+                if not isinstance(data, dict) or not isinstance(data.get("access_token"), str) or not data.get("access_token"):
+                    self._apply_backoff(key)
+                    logger.warning("Twitch authentication returned an invalid response; backing off.")
                     return None
+                token = data["access_token"]
+                expires_in = int(data.get("expires_in", 0) or 0)
                 self._tokens[key] = (token, time.time() + max(30, expires_in - 60))
                 return client_id, token
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
@@ -154,7 +156,12 @@ class TwitchCog(commands.Cog, name="Twitch"):
                         else:
                             logger.warning("Twitch API returned HTTP %s.", response.status)
                         break
-                    streams = (await response.json()).get("data", [])
+                    payload = await response.json()
+                    streams = payload.get("data") if isinstance(payload, dict) else None
+                    if not isinstance(streams, list) or any(not isinstance(stream, dict) for stream in streams):
+                        self._apply_backoff(credential_key)
+                        logger.warning("Twitch API returned an invalid response; backing off.")
+                        break
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
                 # Avoid logging exception text: request diagnostics can expose sensitive URLs.
                 self._apply_backoff(credential_key)
