@@ -359,3 +359,66 @@ def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
     assert result == (None, None)
     assert "API_KEY" not in cog._backoff_until
     assert session.calls == 1
+
+def test_stale_youtube_poll_does_not_persist_after_message_template_edit(monkeypatch):
+    persisted = [_youtube_announcement(message="Old: {title}")]
+    video = {
+        "video_id": "new-video",
+        "channel": "Creator",
+        "title": "New video",
+        "url": "https://www.youtube.com/watch?v=new-video",
+    }
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._channel_cache = {}
+    cog._latest_cache = {}
+    cog._backoff_until = {}
+    monkeypatch.setattr(
+        "cogs.youtube.store.load",
+        lambda: {"announcements": [dict(persisted[0])]},
+    )
+    monkeypatch.setattr(
+        "cogs.youtube.integration_config.get_youtube_api_key",
+        lambda guild_id: "API_KEY",
+    )
+    monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(cog, "_get_latest_video", AsyncMock(return_value=video))
+    cog._send_announcement = AsyncMock(return_value=True)
+    saved = {}
+
+    def transaction(mutator):
+        current = {"announcements": [dict(persisted[0], message="Updated: {title}")]}
+        mutator(current)
+        saved["item"] = current["announcements"][0]
+        return True, None
+
+    monkeypatch.setattr("cogs.youtube.store.transaction", transaction)
+    asyncio.run(cog._poll_youtube_announcements())
+
+    cog._send_announcement.assert_awaited_once()
+    assert saved["item"]["message"] == "Updated: {title}"
+    assert saved["item"]["last_video_id"] == "previous"
+
+
+def test_successful_youtube_send_with_failed_persistence_is_retried(monkeypatch):
+    persisted = [_youtube_announcement()]
+    video = {
+        "video_id": "new-video",
+        "channel": "Creator",
+        "title": "New video",
+        "url": "https://www.youtube.com/watch?v=new-video",
+    }
+    cog = _youtube_poll_fixture(monkeypatch, persisted, video)
+    sends = []
+
+    async def send(item, data):
+        sends.append(data["video_id"])
+        return True
+
+    cog._send_announcement = AsyncMock(side_effect=send)
+    monkeypatch.setattr("cogs.youtube.store.transaction", lambda mutator: (False, None))
+
+    for _ in range(2):
+        asyncio.run(cog._poll_youtube_announcements())
+
+    assert sends == ["new-video", "new-video"]
+    assert persisted[0]["last_video_id"] == "previous"
