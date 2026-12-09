@@ -170,8 +170,10 @@ elif [[ "$1" == "compose" && ( "$2" == "stop" || "$2" == "start" ) ]]; then
 elif [[ "$1" == "inspect" ]]; then
   if [[ "$3" == *State.Running* ]]; then echo "${BOT_RUNNING:-true}"; else echo fake-volume; fi
 elif [[ "$1" == "run" ]]; then
-  printf 'partial-archive-data'
-  if [[ "${FAIL_DOCKER_RUN:-false}" == "true" ]]; then exit 42; fi
+  if [[ "${FAIL_DOCKER_RUN:-false}" == "true" ]]; then
+    printf 'partial-archive-data'
+    exit 42
+  fi
   printf 'encrypted-source-data'
 else
   exit 2
