@@ -20,6 +20,7 @@ CHANNEL_CACHE_TTL = 86400
 LATEST_CACHE_TTL = 90
 BACKOFF_SECONDS = 120
 MAX_CONCURRENT_API_CALLS = 5
+MAX_CATCHUP_VIDEOS = 10
 
 
 class YouTubeCog(commands.Cog, name="YouTube"):
@@ -189,7 +190,8 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             self._channel_cache[cache_key] = (playlist_id, time.time())
         return playlist_id
 
-    async def _get_latest_video(self, session, api_key, channel_id):
+    async def _get_recent_videos(self, session, api_key, channel_id):
+        """Return up to MAX_CATCHUP_VIDEOS uploads, newest first."""
         cache_key = (api_key, channel_id)
         cached = self._latest_cache.get(cache_key)
         if cached and time.time() - cached[1] < LATEST_CACHE_TTL:
@@ -206,26 +208,29 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             {
                 "part": "snippet,contentDetails",
                 "playlistId": playlist_id,
-                "maxResults": 1,
+                "maxResults": MAX_CATCHUP_VIDEOS,
             },
         )
         if status != 200 or not data or not data.get("items"):
             return None
 
-        item = data["items"][0]
-        video_id = item.get("contentDetails", {}).get("videoId")
-        if not video_id:
-            return None
+        videos = []
+        for item in data["items"]:
+            video_id = item.get("contentDetails", {}).get("videoId")
+            if not video_id:
+                continue
+            snippet = item.get("snippet", {})
+            videos.append({
+                "video_id": video_id,
+                "channel": snippet.get("channelTitle", ""),
+                "title": snippet.get("title", ""),
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+            })
 
-        snippet = item.get("snippet", {})
-        result = {
-            "video_id": video_id,
-            "channel": snippet.get("channelTitle", ""),
-            "title": snippet.get("title", ""),
-            "url": f"https://www.youtube.com/watch?v={video_id}",
-        }
-        self._latest_cache[cache_key] = (result, time.time())
-        return result
+        if not videos:
+            return None
+        self._latest_cache[cache_key] = (videos, time.time())
+        return videos
 
     @staticmethod
     def _format_message(message, data):
@@ -344,7 +349,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
 
         check_keys = list(channel_checks)
         videos = await asyncio.gather(
-            *(limited(self._get_latest_video(session, api_key, channel_id)) for api_key, channel_id in check_keys),
+            *(limited(self._get_recent_videos(session, api_key, channel_id)) for api_key, channel_id in check_keys),
             return_exceptions=True,
         )
         for cache_key, video in zip(check_keys, videos, strict=True):
@@ -356,20 +361,44 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             if not video:
                 continue
 
+            # YouTube returns playlist items newest-first. Keep that order for
+            # marker lookup, then publish unseen uploads oldest-first.
             for announcement in channel_checks[cache_key]:
                 announcement_key = (
                     int(announcement["guild_id"]),
                     announcement.get("id"),
                 )
-                if announcement.get("last_video_id") is None:
-                    updates.setdefault(announcement_key, {})["last_video_id"] = video["video_id"]
+                previous_video_id = announcement.get("last_video_id")
+                if previous_video_id is None:
+                    updates.setdefault(announcement_key, {})["last_video_id"] = video[0]["video_id"]
                     continue
 
-                if (
-                    announcement.get("last_video_id") != video["video_id"]
-                    and await self._send_announcement(announcement, video)
-                ):
-                    updates.setdefault(announcement_key, {})["last_video_id"] = video["video_id"]
+                marker_index = next(
+                    (
+                        index
+                        for index, item in enumerate(video)
+                        if item["video_id"] == previous_video_id
+                    ),
+                    None,
+                )
+                if marker_index is None:
+                    # The marker fell outside the bounded window. Catch up the
+                    # newest N uploads rather than flooding a channel without limit.
+                    unseen = list(reversed(video))
+                    logger.warning(
+                        "YouTube catch-up window exceeded for guild %s; processing at most %s recent uploads.",
+                        announcement["guild_id"],
+                        MAX_CATCHUP_VIDEOS,
+                    )
+                else:
+                    unseen = list(reversed(video[:marker_index]))
+
+                for item in unseen:
+                    if not await self._send_announcement(announcement, item):
+                        break
+                    # Persist progress after each successful send. If a later
+                    # send fails, the next poll resumes after this video.
+                    updates.setdefault(announcement_key, {})["last_video_id"] = item["video_id"]
 
         if updates:
             self._pending_state_updates.update({key: dict(value) for key, value in updates.items()})
