@@ -356,7 +356,7 @@ def test_youtube_quota_forbidden_response_uses_same_backoff():
     assert session.calls == 1
 
 
-def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
+def test_youtube_transport_failure_sets_backoff():
     cog = YouTubeCog.__new__(YouTubeCog)
     cog.bot = SimpleNamespace()
     cog._backoff_until = {}
@@ -365,8 +365,24 @@ def test_youtube_transport_failure_does_not_set_rate_limit_backoff():
     result = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
 
     assert result == (None, None)
-    assert "API_KEY" not in cog._backoff_until
+    assert cog._backoff_until["API_KEY"] > 0
     assert session.calls == 1
+
+
+def test_youtube_server_error_sets_backoff_and_skips_followup_requests():
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog.bot = SimpleNamespace()
+    cog._backoff_until = {}
+    session = _ApiSession(status=503)
+
+    first = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
+    second = asyncio.run(cog._api_get(session, "API_KEY", "youtube/v3/channels", {}))
+
+    assert first == (None, 503)
+    assert second == (None, 429)
+    assert session.calls == 1
+    assert cog._backoff_until["API_KEY"] > 0
+
 
 def test_stale_youtube_poll_does_not_persist_after_message_template_edit(monkeypatch):
     persisted = [_youtube_announcement(message="Old: {title}")]
