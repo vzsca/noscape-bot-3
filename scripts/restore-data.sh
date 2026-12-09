@@ -48,7 +48,7 @@ docker run --rm --network none --read-only --cap-drop ALL \
 
 # Validate and extract in one pass into a disposable volume. This avoids
 # validating one decryption of the backup and extracting a second one.
-staging_volume="noscape-restore-$${$}-$(date +%s)"
+staging_volume="noscape-restore-$-$(date +%s)"
 if docker volume inspect "$staging_volume" >/dev/null 2>&1; then
   echo "Refusing to reuse an existing staging volume." >&2
   exit 1
