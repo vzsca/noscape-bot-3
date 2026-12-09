@@ -422,4 +422,4 @@ def test_successful_youtube_send_with_failed_persistence_is_retried(monkeypatch)
 
     assert sends == ["new-video"]
     assert persisted[0]["last_video_id"] == "previous"
-    assert cog._pending_state_updates[(7, 1)]["last_video_id"] == "new-video"
+    assert cog._pending_state_updates[(100, 1)]["last_video_id"] == "new-video"
