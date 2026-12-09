@@ -343,3 +343,51 @@ def test_unauthorized_stream_response_invalidates_token_for_next_poll(monkeypatc
 
     assert session.post_calls == 2
     assert result["streamer"]["streamer"] == "streamer"
+
+
+def test_failed_discord_announcement_does_not_mark_stream_as_live(monkeypatch):
+    rows = [announcement(was_live=False)]
+    cog, saved = run_poll(monkeypatch, rows, FakeSession(live={"streamer": True}))
+
+    cog._send_announcement.assert_awaited_once()
+    assert saved["announcements"][0]["was_live"] is False
+    assert "discord_message_id" not in saved["announcements"][0]
+
+
+
+def test_failed_twitch_message_edit_does_not_advance_last_metadata(monkeypatch):
+    rows = [
+        announcement(
+            was_live=True,
+            discord_message_id=42,
+            last_title="old title",
+            last_game="old game",
+            message="{streamer}: {title} ({game})",
+        )
+    ]
+    use_credentials(monkeypatch)
+    session = FakeSession(live={"streamer": True})
+    session.get = lambda url, headers=None, params=None: FakeResponse(
+        200, {"data": [{"user_login": "streamer", "title": "new title", "game_name": "new game"}]}
+    )
+    cog = make_loop_cog(session)
+    cog._update_announcement_message = AsyncMock(return_value=False)
+    monkeypatch.setattr(
+        twitch_module.store,
+        "load",
+        lambda: {"announcements": [dict(rows[0])]},
+    )
+    saved = {}
+
+    def transaction(mutator):
+        data = {"announcements": [dict(rows[0])]}
+        mutator(data)
+        saved["item"] = data["announcements"][0]
+        return True, None
+
+    monkeypatch.setattr(twitch_module.store, "transaction", transaction)
+    asyncio.run(TwitchCog.twitch_task.coro(cog))
+
+    cog._update_announcement_message.assert_awaited_once()
+    assert saved["item"]["last_title"] == "old title"
+    assert saved["item"]["last_game"] == "old game"
