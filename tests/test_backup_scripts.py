@@ -662,22 +662,13 @@ os.replace = _fail_second_replace""",
         )
     if fail_rollback:
         source = source.replace(
-            "import os, shutil, tempfile",
-            """import os, shutil, tempfile
-_real_replace = os.replace
+            "os.replace = _fail_second_replace",
+            """os.replace = _fail_second_replace
 _real_unlink = os.unlink
-_replace_count = 0
-def _fail_second_replace(src, dst):
-    global _replace_count
-    _replace_count += 1
-    if _replace_count == 2:
-        raise OSError("simulated publication interruption")
-    return _real_replace(src, dst)
 def _fail_rollback_unlink(path, *args, **kwargs):
     if os.path.basename(path) == "settings.json" and os.path.dirname(path) == target:
         raise OSError("simulated rollback cleanup failure")
     return _real_unlink(path, *args, **kwargs)
-os.replace = _fail_second_replace
 os.unlink = _fail_rollback_unlink""",
         )
     result = subprocess.run(
