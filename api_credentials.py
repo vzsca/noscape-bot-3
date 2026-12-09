@@ -13,6 +13,8 @@ _LOCK = threading.RLock()
 
 
 def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to read API credentials through a symbolic link: {CONFIG_FILE}")
     if os.name != "nt" and CONFIG_FILE.exists():
         CONFIG_FILE.chmod(0o600)
     data = load_object(CONFIG_FILE, {})
@@ -36,6 +38,8 @@ def _load_unlocked() -> dict[str, dict[str, dict[str, str]]]:
 
 
 def _save_unlocked(data: dict[str, dict[str, dict[str, str]]]) -> None:
+    if CONFIG_FILE.is_symlink():
+        raise JsonStoreError(f"Refusing to replace API credentials through a symbolic link: {CONFIG_FILE}")
     mode = 0o600 if os.name != "nt" else None
     atomic_write(CONFIG_FILE, data, mode=mode)
 
