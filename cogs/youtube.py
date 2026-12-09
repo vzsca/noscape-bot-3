@@ -319,7 +319,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             if isinstance(value, asyncio.CancelledError):
                 raise value
             if isinstance(value, Exception):
-                logger.warning("YouTube channel resolution failed: %s", value)
+                logger.warning("YouTube channel resolution failed (%s).", type(value).__name__)
                 value = None
             resolve_keys[key] = value
 
@@ -343,7 +343,7 @@ class YouTubeCog(commands.Cog, name="YouTube"):
             if isinstance(video, asyncio.CancelledError):
                 raise video
             if isinstance(video, Exception):
-                logger.warning("YouTube latest-video lookup failed: %s", video)
+                logger.warning("YouTube latest-video lookup failed (%s).", type(video).__name__)
                 continue
             if not video:
                 continue
