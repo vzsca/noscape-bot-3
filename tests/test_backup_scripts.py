@@ -666,7 +666,7 @@ os.replace = _fail_second_replace""",
             """os.replace = _fail_second_replace
 _real_rmtree = shutil.rmtree
 def _fail_rollback_rmtree(path, *args, **kwargs):
-    if os.path.dirname(path) == target:
+    if os.path.dirname(path) == target and not os.path.basename(path).startswith(".noscape-restore-"):
         raise OSError("simulated rollback cleanup failure")
     return _real_rmtree(path, *args, **kwargs)
 shutil.rmtree = _fail_rollback_rmtree""",
