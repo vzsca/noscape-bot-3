@@ -70,3 +70,8 @@ Twitch placeholders: `{streamer}`, `{title}`, `{game}`, `{url}`.
 YouTube placeholders: `{channel}`, `{title}`, `{url}`.
 
 Polling intervals are 60 seconds for Twitch and 120 seconds for YouTube. The first observed state is recorded without sending an announcement, preventing old streams/videos from being announced immediately after setup.
+
+
+## Delivery and persistence guarantees
+
+Twitch and YouTube announcements use **at-least-once retry behavior** when Discord accepts a message but the local state write fails: the previous state remains unchanged, so a later polling cycle can retry. This avoids silently marking an announcement as delivered when its state was not saved, but it means a duplicate Discord message is possible in this failure window. Discord delivery and the local JSON file are separate systems, so the bot does not guarantee exactly-once delivery. Keep the persistent `/data` volume writable and monitor storage errors in the container logs.
