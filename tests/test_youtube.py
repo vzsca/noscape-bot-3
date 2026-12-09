@@ -183,3 +183,110 @@ def test_stale_poll_does_not_update_replacement_with_reused_id(monkeypatch):
 
     assert saved["item"]["source_url"] == "https://www.youtube.com/@replacement"
     assert saved["item"]["last_video_id"] == "old"
+
+
+
+def _youtube_poll_fixture(monkeypatch, persisted, video):
+    cog = YouTubeCog.__new__(YouTubeCog)
+    cog._channel_cache = {}
+    cog._latest_cache = {}
+    cog._backoff_until = {}
+    monkeypatch.setattr(
+        "cogs.youtube.store.load",
+        lambda: {"announcements": [dict(item) for item in persisted]},
+    )
+    def transaction(mutator):
+        data = {"announcements": [dict(item) for item in persisted]}
+        result = mutator(data)
+        persisted[:] = data["announcements"]
+        return True, result
+    monkeypatch.setattr("cogs.youtube.store.transaction", transaction)
+    monkeypatch.setattr(
+        "cogs.youtube.integration_config.get_youtube_api_key",
+        lambda guild_id: "API_KEY",
+    )
+    monkeypatch.setattr(cog, "_get_session", AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(cog, "_get_latest_video", AsyncMock(return_value=video))
+    return cog
+
+
+def _youtube_announcement(**overrides):
+    item = {
+        "id": 1,
+        "guild_id": 100,
+        "type": "youtube",
+        "source_url": "https://www.youtube.com/@creator",
+        "youtube_channel_id": "UC123",
+        "last_video_id": "previous",
+        "channel_id": 1001,
+        "message": "New: {title}",
+    }
+    item.update(overrides)
+    return item
+
+
+def test_first_observed_video_is_baselined_without_announcement(monkeypatch):
+    persisted = [_youtube_announcement(last_video_id=None)]
+    video = {
+        "video_id": "current",
+        "channel": "Creator",
+        "title": "Current video",
+        "url": "https://www.youtube.com/watch?v=current",
+    }
+    cog = _youtube_poll_fixture(monkeypatch, persisted, video)
+    cog._send_announcement = AsyncMock(return_value=True)
+
+    asyncio.run(cog._poll_youtube_announcements())
+
+    cog._send_announcement.assert_not_awaited()
+    assert persisted[0]["last_video_id"] == "current"
+
+
+def test_api_lookup_failure_does_not_mark_video_as_seen(monkeypatch):
+    persisted = [_youtube_announcement()]
+    cog = _youtube_poll_fixture(monkeypatch, persisted, None)
+    cog._send_announcement = AsyncMock(return_value=True)
+
+    asyncio.run(cog._poll_youtube_announcements())
+
+    cog._send_announcement.assert_not_awaited()
+    assert persisted[0]["last_video_id"] == "previous"
+
+
+def test_persisted_video_id_prevents_duplicate_after_restart(monkeypatch):
+    persisted = [_youtube_announcement()]
+    video = {
+        "video_id": "new-video",
+        "channel": "Creator",
+        "title": "New video",
+        "url": "https://www.youtube.com/watch?v=new-video",
+    }
+    sends = []
+
+    for _ in range(2):
+        cog = _youtube_poll_fixture(monkeypatch, persisted, video)
+        async def send(item, data):
+            sends.append(data["video_id"])
+            return True
+        cog._send_announcement = AsyncMock(side_effect=send)
+        asyncio.run(cog._poll_youtube_announcements())
+
+    assert sends == ["new-video"]
+    assert persisted[0]["last_video_id"] == "new-video"
+
+
+def test_failed_discord_send_does_not_advance_last_video_id(monkeypatch):
+    persisted = [_youtube_announcement()]
+    video = {
+        "video_id": "new-video",
+        "channel": "Creator",
+        "title": "New video",
+        "url": "https://www.youtube.com/watch?v=new-video",
+    }
+    cog = _youtube_poll_fixture(monkeypatch, persisted, video)
+    cog._send_announcement = AsyncMock(return_value=False)
+
+    asyncio.run(cog._poll_youtube_announcements())
+
+    cog._send_announcement.assert_awaited_once()
+    assert persisted[0]["last_video_id"] == "previous"
