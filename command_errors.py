@@ -14,8 +14,8 @@ async def handle_command_error(ctx, error):
 
     if isinstance(error, commands.MaxConcurrencyReached):
         return await ctx.send(
-            "⏳ Une configuration est déjà en cours pour toi. "
-            "Termine-la ou attends son expiration avant d'en relancer une."
+            "⏳ You already have an announcement setup in progress. "
+            "Finish it or wait for it to expire before starting another."
         )
 
     if isinstance(error, commands.CommandOnCooldown):
@@ -49,6 +49,6 @@ async def handle_command_error(ctx, error):
         type(original).__name__,
     )
     return await ctx.send(
-        "❌ Une erreur interne a empêché l'exécution de la commande. "
-        "L'incident a été enregistré."
+        "❌ An internal error prevented the command from running. "
+        "The incident has been logged."
     )
